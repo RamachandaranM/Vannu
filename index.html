@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/jpeg" href="/logo.jpg" />
+    <link rel="apple-touch-icon" href="/logo.jpg" />
+
+    <!-- Friendly rounded display font for the products heading -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@800&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Static fallback for non-JS crawlers; the SPA's <Seo> updates these per route.
+         Keep this origin in sync with VITE_SITE_URL. -->
+    <title>Vannu — Fruit Powders | Nutrition, Simplified.</title>
+    <meta
+      name="description"
+      content="Vannu makes banana and sugarcane powders from ripe fruit — slowly dried and stone-ground. No added sugar, no preservatives. Free shipping across India on orders over ₹500."
+    />
+    <meta name="author" content="Vannu" />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://vannu.in/" />
+
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0c110d" media="(prefers-color-scheme: dark)" />
+
+    <!-- Open Graph -->
+    <meta property="og:site_name" content="Vannu" />
+    <meta property="og:locale" content="en_IN" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://vannu.in/" />
+    <meta property="og:title" content="Vannu — Fruit Powders | Nutrition, Simplified." />
+    <meta
+      property="og:description"
+      content="Banana and sugarcane powders made from ripe fruit. Slowly dried, stone-ground. No added sugar, no preservatives."
+    />
+    <meta property="og:image" content="https://vannu.in/og-image.jpg" />
+    <meta property="og:image:alt" content="Vannu banana fruit powder pack" />
+
+    <!-- Twitter -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Vannu — Fruit Powders" />
+    <meta
+      name="twitter:description"
+      content="Banana and sugarcane powders made from ripe fruit. No added sugar, no preservatives."
+    />
+    <meta name="twitter:image" content="https://vannu.in/og-image.jpg" />
+
+    <!-- Structured data: brand + website. Add real address/contact/social
+         profiles here once those details are confirmed. -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "name": "Vannu",
+            "url": "https://vannu.in",
+            "logo": "https://vannu.in/logo.jpg"
+          },
+          { "@type": "WebSite", "name": "Vannu", "url": "https://vannu.in", "inLanguage": "en" }
+        ]
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
