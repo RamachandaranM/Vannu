@@ -1,4 +1,8 @@
+import { useState } from "react";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { Download04Icon, LoaderCircleIcon, PrinterIcon } from "@hugeicons/core-free-icons";
 import { inr } from "../../utils/format";
+import { downloadInvoicesPdf } from "../../utils/invoicePdf";
 import { resolveImg } from "../../services/api";
 import { useStoreConfig } from "../../context/StoreConfigContext";
 import logo from "../../assets/logo.jpg";
@@ -19,6 +23,21 @@ const PAY_STATUS_LABEL = {
    items [{ id, name, qty, price }], billing/delivery { line1, city, state, zip } */
 export default function Invoice({ order, onClose }) {
   const { config } = useStoreConfig();
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState("");
+
+  const download = async () => {
+    if (downloading) return;
+    setDownloadError("");
+    setDownloading(true);
+    try {
+      await downloadInvoicesPdf({ orders: [order], config, logoUrl: logo });
+    } catch (err) {
+      setDownloadError(err?.message || "Couldn't create the PDF. Please try again.");
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   const fmtDate = (d) =>
     new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
@@ -195,11 +214,34 @@ export default function Invoice({ order, onClose }) {
           </div>
 
           {/* Actions */}
-          <div className="no-print sticky bottom-0 -mx-6 mt-6 flex gap-3 border-t border-border bg-surface px-6 py-4">
-            <button type="button" onClick={() => window.print()} className="btn btn--brand flex-1">
-              🖨️ Print / Save PDF
+          {downloadError && (
+            <p role="alert" className="no-print mt-4 text-xs font-medium text-red-600">
+              {downloadError}
+            </p>
+          )}
+          <div className="no-print sticky bottom-0 -mx-6 mt-6 flex flex-wrap gap-3 border-t border-border bg-surface px-6 py-4">
+            <button
+              type="button"
+              onClick={download}
+              disabled={downloading}
+              className="btn btn--brand min-w-[140px] flex-1 disabled:cursor-wait disabled:opacity-60"
+            >
+              <HugeiconsIcon
+                icon={downloading ? LoaderCircleIcon : Download04Icon}
+                size={16}
+                strokeWidth={2}
+                className={downloading ? "animate-spin" : undefined}
+                aria-hidden="true"
+              />
+              {downloading ? "Preparing PDF…" : "Download PDF"}
             </button>
-            <button type="button" onClick={onClose} className="btn btn--outline flex-1">Close</button>
+            <button type="button" onClick={() => window.print()} className="btn btn--outline min-w-[105px] flex-1">
+              <HugeiconsIcon icon={PrinterIcon} size={16} strokeWidth={2} aria-hidden="true" />
+              Print
+            </button>
+            <button type="button" onClick={onClose} className="btn btn--outline min-w-[80px] flex-1">
+              Close
+            </button>
           </div>
         </div>
       </aside>

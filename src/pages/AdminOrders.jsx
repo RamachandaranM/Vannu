@@ -6,15 +6,20 @@ import {
   CheckmarkCircle02Icon,
   ChevronDownIcon,
   DeliveryTruckIcon,
+  Download04Icon,
   InvoiceIcon,
+  LoaderCircleIcon,
   PackageDeliveredIcon,
   PackageProcessIcon,
   Search01Icon,
 } from "@hugeicons/core-free-icons";
 import { AdminApi } from "../services/api";
 import { ORDER_STATUSES, STATUS_TONE } from "../data/admin";
+import { useStoreConfig } from "../context/StoreConfigContext";
 import { inr } from "../utils/format";
+import { downloadInvoicesPdf } from "../utils/invoicePdf";
 import Invoice from "../components/admin/Invoice";
+import logo from "../assets/logo.jpg";
 
 const STATUS_ICON = {
   Processing: PackageProcessIcon,
@@ -123,6 +128,7 @@ function Address({ title, a }) {
 }
 
 export default function AdminOrders() {
+  const { config } = useStoreConfig();
   const [rows, setRows] = useState(null); // null = loading
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
@@ -130,6 +136,8 @@ export default function AdminOrders() {
   const [invoice, setInvoice] = useState(null);
   const [busy, setBusy] = useState(null);
   const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState(() => new Set());
+  const [downloading, setDownloading] = useState(false);
 
   const filteredRows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -140,6 +148,56 @@ export default function AdminOrders() {
         .some((value) => String(value ?? "").toLowerCase().includes(q))
     );
   }, [rows, query]);
+
+  const selectedOrders = useMemo(
+    () => (rows ?? []).filter((o) => selected.has(o.id)),
+    [rows, selected]
+  );
+  const visibleSelectedCount = useMemo(
+    () => filteredRows.reduce((count, o) => count + (selected.has(o.id) ? 1 : 0), 0),
+    [filteredRows, selected]
+  );
+  const allVisibleSelected =
+    filteredRows.length > 0 && visibleSelectedCount === filteredRows.length;
+  const someVisibleSelected = visibleSelectedCount > 0;
+
+  const toggleSelected = (id) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleAllVisible = () => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        filteredRows.forEach((o) => next.delete(o.id));
+      } else {
+        filteredRows.forEach((o) => next.add(o.id));
+      }
+      return next;
+    });
+  };
+
+  const downloadSelected = async () => {
+    if (!selectedOrders.length || downloading) return;
+    setDownloading(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await downloadInvoicesPdf({ orders: selectedOrders, config, logoUrl: logo });
+      setNotice(
+        `Downloaded ${selectedOrders.length} invoice${selectedOrders.length === 1 ? "" : "s"} as a PDF.`
+      );
+    } catch (e) {
+      setError(e?.message || "Couldn't create the invoice PDF. Please try again.");
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   const reload = async () => {
     const fresh = await AdminApi.orders();
@@ -232,6 +290,37 @@ export default function AdminOrders() {
                 : `${rows.length} orders total.`}
           </p>
         </div>
+        <div className="flex flex-wrap items-center gap-3">
+          {selectedOrders.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setSelected(new Set())}
+              disabled={downloading}
+              className="cursor-pointer text-xs font-semibold text-text-muted transition-colors hover:text-text disabled:opacity-50"
+            >
+              Clear selection
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={downloadSelected}
+            disabled={!selectedOrders.length || downloading}
+            className="btn btn--brand btn--sm disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <HugeiconsIcon
+              icon={downloading ? LoaderCircleIcon : Download04Icon}
+              size={15}
+              strokeWidth={2}
+              className={downloading ? "animate-spin" : undefined}
+              aria-hidden="true"
+            />
+            {downloading
+              ? "Preparing PDF…"
+              : selectedOrders.length > 0
+                ? `Download selected (${selectedOrders.length})`
+                : "Download selected"}
+          </button>
+        </div>
       </div>
 
       <div className="mb-4">
@@ -279,21 +368,35 @@ export default function AdminOrders() {
       )}
 
       <div className="admin-scroll rounded-2xl border border-border">
-        <table className="w-full min-w-[1000px] text-center text-sm">
+        <table className="w-full min-w-[1040px] text-center text-sm">
           {/* Balanced proportions: content-driven auto layout lets the trailing
               column absorb all the surplus screen width, which reads as a giant
               blank gap between "Status" and "Invoice" */}
           <colgroup>
+            <col className="w-[5%]" />
             <col className="w-[11%]" />
-            <col className="w-[21%]" />
+            <col className="w-[20%]" />
             <col className="w-[12%]" />
-            <col className="w-[13%]" />
+            <col className="w-[12%]" />
             <col className="w-[10%]" />
-            <col className="w-[19%]" />
-            <col className="w-[14%]" />
+            <col className="w-[17%]" />
+            <col className="w-[13%]" />
           </colgroup>
           <thead>
             <tr className="border-b border-border bg-surface-2 text-text-muted">
+              <th className="px-4 py-3.5 font-semibold">
+                <input
+                  ref={(el) => {
+                    if (el) el.indeterminate = someVisibleSelected && !allVisibleSelected;
+                  }}
+                  type="checkbox"
+                  checked={allVisibleSelected}
+                  onChange={toggleAllVisible}
+                  disabled={filteredRows.length === 0}
+                  aria-label={allVisibleSelected ? "Deselect all visible orders" : "Select all visible orders"}
+                  className="h-4 w-4 cursor-pointer accent-brand disabled:cursor-not-allowed disabled:opacity-40"
+                />
+              </th>
               <th className="px-4 py-3.5 font-semibold">Order ID</th>
               <th className="px-4 py-3.5 font-semibold">Customer</th>
               <th className="px-4 py-3.5 font-semibold">Date</th>
@@ -314,6 +417,15 @@ export default function AdminOrders() {
                   onClick={() => setOpen(expanded ? null : o.id)}
                   className="cursor-pointer border-b border-border hover:bg-surface-2/50"
                 >
+                  <td className="px-4 py-3.5" onClick={(e) => e.stopPropagation()}>
+                    <input
+                      type="checkbox"
+                      checked={selected.has(o.id)}
+                      onChange={() => toggleSelected(o.id)}
+                      aria-label={`Select order ${o.id} for invoice download`}
+                      className="h-4 w-4 cursor-pointer accent-brand"
+                    />
+                  </td>
                   <td className="px-4 py-3.5 font-semibold text-text">{o.id}</td>
                   <td className="px-4 py-3.5">
                     <div className="font-semibold text-text">{o.customer}</div>
@@ -351,7 +463,7 @@ export default function AdminOrders() {
 
                 expanded && (
                   <tr key={`${o.id}-detail`} className="border-b border-border bg-surface-2/40">
-                    <td colSpan={7} className="px-6 py-5 text-left">
+                    <td colSpan={8} className="px-6 py-5 text-left">
                       <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
                         {/* Items */}
                         <div>
@@ -444,7 +556,7 @@ export default function AdminOrders() {
 
             {rows && rows.length === 0 && (
               <tr>
-                <td className="px-4 py-8 text-center text-text-muted" colSpan={7}>
+                <td className="px-4 py-8 text-center text-text-muted" colSpan={8}>
                   No orders yet.
                 </td>
               </tr>
@@ -452,7 +564,7 @@ export default function AdminOrders() {
 
             {rows && rows.length > 0 && filteredRows.length === 0 && (
               <tr>
-                <td className="px-4 py-8 text-center text-text-muted" colSpan={7}>
+                <td className="px-4 py-8 text-center text-text-muted" colSpan={8}>
                   No orders match your search.
                 </td>
               </tr>
@@ -460,7 +572,7 @@ export default function AdminOrders() {
 
             {!rows && !error && (
               <tr>
-                <td className="px-4 py-8 text-center text-text-muted" colSpan={7}>
+                <td className="px-4 py-8 text-center text-text-muted" colSpan={8}>
                   Loading orders…
                 </td>
               </tr>
