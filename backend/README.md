@@ -34,8 +34,8 @@ dotnet run
   pending (apply them with `dotnet ef database update`).
 - Existing databases created by the old `EnsureCreated()` path are detected and
   baselined against `InitialCreate` automatically, then later migrations run.
-- Integration tests: `dotnet test backend/Vannu.Api.Tests` (from the repo root).
-  They start a disposable SQL Express database and an in-process fake Razorpay
+- Integration tests: from the monorepo root `dotnet test backend/Vannu.Api.Tests`;
+  from this backend repository `dotnet test Vannu.Api.Tests`. They start a disposable SQL Express database and an in-process fake Razorpay
   HTTP server, then exercise the real middleware, JWT, row locks, OTPs, webhooks,
   refunds, expiry and envelope replay. Nothing in the suite contacts production
   data or Razorpay; the throwaway database is dropped afterward.
