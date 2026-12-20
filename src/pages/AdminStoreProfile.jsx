@@ -585,8 +585,10 @@ export default function AdminStoreProfile() {
           </Section>
         </div>
 
-        {/* What the customer sees — based only on saved/typed values */}
-        <aside className="space-y-4 laptop:sticky laptop:top-[84px]">
+        {/* What the customer sees — based only on saved/typed values.
+            .admin-main is the scroll container below the topbar, so the sticky
+            offset matches its 28px padding instead of adding the topbar height. */}
+        <aside className="space-y-4 laptop:sticky laptop:top-7">
           <div className="rounded-2xl border border-border bg-surface p-5">
             <h2 className="text-sm font-extrabold text-text">Customer preview</h2>
             <p className="mt-1 text-xs leading-relaxed text-text-muted">
