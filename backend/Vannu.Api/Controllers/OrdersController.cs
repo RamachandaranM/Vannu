@@ -1,3 +1,4 @@
+using System.Net.Mail;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -90,10 +91,35 @@ public class OrdersController : ControllerBase
             return BadRequest(new { message = "Unsupported payment method." });
 
         // Contact snapshot is mandatory — order records stay reachable even if the profile changes later.
-        if (string.IsNullOrWhiteSpace(req.Name) ||
-            string.IsNullOrWhiteSpace(req.Email) ||
-            string.IsNullOrWhiteSpace(req.Phone))
-            return BadRequest(new { message = "Name, email and phone are required on every order." });
+        var customerName = (req.Name ?? "").Trim();
+        var customerEmail = (req.Email ?? "").Trim().ToLowerInvariant();
+        var customerPhone = NormalizeIndianPhone(req.Phone);
+        if (customerName.Length is < 2 or > 120 ||
+            customerEmail.Length is 0 or > 254 ||
+            !IsValidEmail(customerEmail) ||
+            customerPhone is null)
+            return BadRequest(new { message = "Enter a valid name, email and 10-digit mobile number on every order." });
+
+        // Address snapshots are bounded and validated server-side; never persist
+        // megabytes of arbitrary text or silently accept missing delivery fields.
+        var deliveryLine1 = (req.DeliveryLine1 ?? "").Trim();
+        var deliveryCity = (req.DeliveryCity ?? "").Trim();
+        var deliveryState = (req.DeliveryState ?? "").Trim();
+        var deliveryZip = (req.DeliveryZip ?? "").Trim();
+        var billingLine1 = (req.BillingLine1 ?? "").Trim();
+        var billingCity = (req.BillingCity ?? "").Trim();
+        var billingState = (req.BillingState ?? "").Trim();
+        var billingZip = (req.BillingZip ?? "").Trim();
+
+        if (deliveryLine1.Length is < 5 or > 250 ||
+            deliveryCity.Length is < 2 or > 100 ||
+            deliveryState.Length is < 2 or > 100 ||
+            !IsValidPin(deliveryZip) ||
+            billingLine1.Length > 250 ||
+            billingCity.Length > 100 ||
+            billingState.Length > 100 ||
+            (billingZip.Length > 0 && !IsValidPin(billingZip)))
+            return BadRequest(new { message = "Enter a complete delivery address with a valid 6-digit PIN code." });
 
         var idempotencyKey = string.IsNullOrWhiteSpace(req.IdempotencyKey)
             ? null
@@ -110,21 +136,32 @@ public class OrdersController : ControllerBase
             if (existing is not null) return Ok(ToPlacedResponse(existing));
         }
 
-        var slugs = req.Items.Select(i => i.Slug?.Trim()).ToList();
+        var slugs = req.Items
+            .Select(i => (i.Slug ?? "").Trim().ToLowerInvariant())
+            .ToList();
         if (slugs.Any(string.IsNullOrWhiteSpace))
             return BadRequest(new { message = "One or more products are unavailable." });
 
+        // Product lookup is case-insensitive, and every line must match. Reject
+        // duplicate product lines and absurd order sizes.
+        if (req.Items.Count > 50 || slugs.Count != slugs.Distinct().Count())
+            return BadRequest(new { message = "One or more products are unavailable." });
+
         var products = await _db.Products
-            .Where(p => slugs.Contains(p.Slug) && p.IsActive)
+            .Where(p => slugs.Contains(p.Slug.ToLower()) && p.IsActive)
             .ToListAsync();
         if (products.Count != slugs.Count)
             return BadRequest(new { message = "One or more products are unavailable." });
 
+        var bySlug = products.ToDictionary(p => p.Slug, StringComparer.OrdinalIgnoreCase);
         var subtotal = 0m;
         var items = new List<OrderItem>();
         foreach (var line in req.Items)
         {
-            var p = products.Single(x => x.Slug == line.Slug);
+            var key = (line.Slug ?? "").Trim().ToLowerInvariant();
+            if (!bySlug.TryGetValue(key, out var p))
+                return BadRequest(new { message = "One or more products are unavailable." });
+
             if (line.Qty is < 1 or > 20)
                 return BadRequest(new { message = $"Quantity for {p.Name} must be between 1 and 20." });
             if (p.Stock < line.Qty)
@@ -186,15 +223,21 @@ public class OrdersController : ControllerBase
             Ref = orderRef,
             IdempotencyKey = idempotencyKey,
             UserId = uid,
-            CustomerName = req.Name.Trim(),
-            CustomerEmail = req.Email.Trim(),
-            CustomerPhone = req.Phone.Trim(),
+            CustomerName = customerName,
+            CustomerEmail = customerEmail,
+            CustomerPhone = customerPhone,
             Status = "Processing",
             Subtotal = subtotal,
             Shipping = ship,
             Total = total,
-            DeliveryLine1 = req.DeliveryLine1, DeliveryCity = req.DeliveryCity, DeliveryState = req.DeliveryState, DeliveryZip = req.DeliveryZip,
-            BillingLine1 = req.BillingLine1,   BillingCity = req.BillingCity,   BillingState = req.BillingState,   BillingZip = req.BillingZip,
+            DeliveryLine1 = deliveryLine1,
+            DeliveryCity = deliveryCity,
+            DeliveryState = deliveryState,
+            DeliveryZip = deliveryZip,
+            BillingLine1 = billingLine1.Length == 0 ? deliveryLine1 : billingLine1,
+            BillingCity = billingCity.Length == 0 ? deliveryCity : billingCity,
+            BillingState = billingState.Length == 0 ? deliveryState : billingState,
+            BillingZip = billingZip.Length == 0 ? deliveryZip : billingZip,
             Items = items,
             Payment = new Payment
             {
@@ -231,67 +274,90 @@ public class OrdersController : ControllerBase
     }
 
     // POST /api/orders/{ref}/cancel — while still Processing (members only).
-    // Restocks once and refunds a captured payment (or marks it RefundPending).
+    // Restocks once and refunds a captured payment. The order/payment row locks
+    // serialise this with capture, admin cancellation and the expiry sweep.
     [HttpPost("{ref}/cancel")]
     [Authorize]
     public async Task<IActionResult> Cancel(string @ref)
     {
         var uid = CurrentUserId;
-        await using var tx = await _db.Database.BeginTransactionAsync();
+        if (uid is null) return Unauthorized();
 
-        var order = await _db.Orders
-            .Include(o => o.Items)
-            .Include(o => o.Payment)
-            .SingleOrDefaultAsync(o => o.Ref == @ref && o.UserId == uid);
+        var orderId = await _db.Orders.AsNoTracking()
+            .Where(o => o.Ref == @ref && o.UserId == uid)
+            .Select(o => (int?)o.Id)
+            .SingleOrDefaultAsync();
+        if (orderId is null) return NotFound(new { message = "Order not found." });
 
-        if (order is null) return NotFound(new { message = "Order not found." });
-        if (order.Status is not "Processing")
-            return BadRequest(new { message = $"Orders in status '{order.Status}' can't be cancelled." });
+        string orderRef;
+        string? paymentStatusForRefund;
+        bool restocked;
 
-        // Conditional update makes double-cancel and cancel-vs-expiry races safe.
-        var updated = await _db.Orders
-            .Where(o => o.Id == order.Id && o.Status == "Processing")
-            .ExecuteUpdateAsync(s => s.SetProperty(o => o.Status, "Cancelled"));
-
-        if (updated == 0)
+        await using (var tx = await _db.Database.BeginTransactionAsync())
         {
-            await tx.RollbackAsync();
-            return BadRequest(new { message = "This order was already updated. Refresh and try again." });
+            try
+            {
+                await OrderLock.LockAsync(_db, orderId.Value);
+                _db.ChangeTracker.Clear();
+
+                var order = await _db.Orders
+                    .Include(o => o.Items)
+                    .Include(o => o.Payment)
+                    .SingleAsync(o => o.Id == orderId.Value);
+                orderRef = order.Ref;
+
+                if (order.Status is not "Processing")
+                {
+                    await tx.CommitAsync();
+                    return BadRequest(new { message = $"Orders in status '{order.Status}' can't be cancelled." });
+                }
+
+                order.Status = "Cancelled";
+                if (order.Payment is { Status: "Pending" } pending)
+                    pending.Status = "Failed";
+
+                paymentStatusForRefund = order.Payment?.Status;
+                restocked = await _lifecycle.RestockInTransactionAsync(order);
+                await _db.SaveChangesAsync();
+                await tx.CommitAsync();
+            }
+            catch
+            {
+                await tx.RollbackAsync();
+                throw;
+            }
         }
-
-        order.Status = "Cancelled";
-
-        await _lifecycle.RestockAsync(order);
-
-        if (order.Payment is { Status: "Pending" } pending)
-        {
-            pending.Status = "Failed";
-        }
-
-        await _db.SaveChangesAsync();
-        await tx.CommitAsync();
 
         var refundPending = false;
-        if (order.Payment is { Status: "Paid" })
+        var refundError = (string?)null;
+        if (paymentStatusForRefund is "Paid" or "PartiallyRefunded")
         {
             var refund = await _lifecycle.RefundAsync(
-                order,
-                reason: $"Customer cancelled order {order.Ref}");
+                orderId.Value,
+                reason: $"Customer cancelled order {orderRef}");
             refundPending = refund.Pending;
+            refundError = refund.Error;
         }
+
+        var freshPaymentStatus = await _db.Orders.AsNoTracking()
+            .Where(o => o.Id == orderId.Value)
+            .Select(o => o.Payment != null ? o.Payment.Status : null)
+            .SingleAsync();
 
         _log.LogInformation(
             "Order {OrderRef} cancelled by customer {UserId}; restocked={Restocked}, refundPending={RefundPending}.",
-            order.Ref, uid, order.StockRestored, refundPending);
+            orderRef, uid, restocked, refundPending);
 
         return Ok(new
         {
             message = refundPending
                 ? $"Order {@ref} cancelled. Your refund is being processed."
                 : $"Order {@ref} cancelled.",
-            status = order.Status,
-            restocked = order.StockRestored,
-            refundPending
+            status = "Cancelled",
+            paymentStatus = freshPaymentStatus,
+            restocked,
+            refundPending,
+            refundError
         });
     }
 
@@ -316,5 +382,34 @@ public class OrdersController : ControllerBase
             var candidate = $"VN-{Random.Shared.Next(1000, 10000)}";
             if (!await _db.Orders.AnyAsync(o => o.Ref == candidate)) return candidate;
         }
+    }
+
+    private static bool IsValidEmail(string email)
+    {
+        try
+        {
+            var parsed = new MailAddress(email);
+            return string.Equals(parsed.Address, email, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsValidPin(string pin) =>
+        System.Text.RegularExpressions.Regex.IsMatch(pin, "^[1-9][0-9]{5}$");
+
+    /// <summary>Accepts +91/0-prefixed Indian mobile numbers and stores 10 digits.</summary>
+    private static string? NormalizeIndianPhone(string? raw)
+    {
+        var digits = new string((raw ?? "").Where(char.IsDigit).ToArray());
+        if (digits.Length == 12 && digits.StartsWith("91", StringComparison.Ordinal))
+            digits = digits[2..];
+        else if (digits.Length == 11 && digits.StartsWith('0'))
+            digits = digits[1..];
+        return digits.Length == 10 && digits[0] is >= '6' and <= '9'
+            ? digits
+            : null;
     }
 }

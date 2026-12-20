@@ -9,62 +9,104 @@ namespace Vannu.Api.Services;
 
 public record OtpIssueResult(string Code, bool EmailSent);
 
-/// <summary>Email verification codes: 6 digits, 10-minute expiry, 5 wrong attempts,
-/// a new code always supersedes the previous one, and resends are throttled
-/// to one per minute. Only the SHA-256 hash of the code is stored.</summary>
+/// <summary>Email codes: 6 digits, 10-minute expiry, 5 wrong attempts, a new code
+/// always supersedes the previous one, and resends are throttled to one per minute.
+/// Codes are purpose-bound (verification vs password reset) and stored only as an
+/// HMAC-SHA256 digest under the server's JWT key, so a database leak alone does not
+/// allow offline guessing of six-digit codes.</summary>
 public sealed class EmailOtpService
 {
     public const int TTL_MINUTES = 10;
     public const int RESEND_SECONDS = 60;
     public const int MAX_ATTEMPTS = 5;
 
+    public const string PurposeEmailVerification = "email_verification";
+    public const string PurposePasswordReset = "password_reset";
+
     private readonly AppDbContext _db;
     private readonly IEmailSender _mail;
     private readonly ILogger<EmailOtpService> _log;
+    private readonly byte[] _hashKey;
 
-    public EmailOtpService(AppDbContext db, IEmailSender mail, ILogger<EmailOtpService> log)
+    public EmailOtpService(
+        AppDbContext db,
+        IEmailSender mail,
+        IConfiguration cfg,
+        ILogger<EmailOtpService> log)
     {
         _db = db;
         _mail = mail;
         _log = log;
+
+        var key = cfg["Jwt:Key"];
+        if (string.IsNullOrWhiteSpace(key))
+            throw new InvalidOperationException("Jwt:Key is required to hash email codes.");
+        _hashKey = Encoding.UTF8.GetBytes(key);
     }
 
-    private static string Hash(string code) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(code))).ToLowerInvariant();
+    private string Hash(string purpose, string code)
+    {
+        using var hmac = new HMACSHA256(_hashKey);
+        var bytes = Encoding.UTF8.GetBytes($"{purpose}\n{code}");
+        return Convert.ToHexString(hmac.ComputeHash(bytes)).ToLowerInvariant();
+    }
 
     private static string Generate() => $"{RandomNumberGenerator.GetInt32(0, 1_000_000):D6}";
 
-    /// <summary>Issues a fresh code and emails it. Returns null when the last code
-    /// is younger than the resend window — the caller answers 429. The subject and
-    /// purpose line are parameterised so the same service drives email verification
-    /// and password-reset codes.</summary>
-    public async Task<OtpIssueResult?> IssueAsync(AppUser user,
-        string? subject = null, string? purposeLine = null)
+    /// <summary>Issues a fresh code and emails it. Returns null when the last
+    /// unconsumed code is younger than the resend window — the caller answers 429.
+    /// The purpose is bound into the digest so a verification code can never be
+    /// replayed on the password-reset endpoint (or vice versa).</summary>
+    public async Task<OtpIssueResult?> IssueAsync(
+        AppUser user,
+        string purpose,
+        string? subject = null,
+        string? purposeLine = null,
+        CancellationToken ct = default)
     {
-        subject ??= "Your Vannu verification code";
-        purposeLine ??= "Use this 6-digit code to verify your email:";
-        var latest = await _db.EmailOtps
-            .Where(o => o.UserId == user.Id)
+        ArgumentException.ThrowIfNullOrWhiteSpace(purpose);
+
+        if (string.Equals(purpose, PurposeEmailVerification, StringComparison.Ordinal))
+        {
+            subject ??= "Your Vannu verification code";
+            purposeLine ??= "Use this 6-digit code to verify your email:";
+        }
+        else if (string.Equals(purpose, PurposePasswordReset, StringComparison.Ordinal))
+        {
+            subject ??= "Your Vannu password reset code";
+            purposeLine ??= "Use this 6-digit code to reset your password:";
+        }
+        else
+        {
+            subject ??= "Your Vannu security code";
+            purposeLine ??= "Use this 6-digit code to continue:";
+        }
+
+        var latest = await _db.EmailOtps.AsNoTracking()
+            .Where(o => o.UserId == user.Id && !o.Consumed)
             .OrderByDescending(o => o.CreatedAt)
-            .FirstOrDefaultAsync();
-        if (latest is not null && (DateTime.UtcNow - latest.CreatedAt).TotalSeconds < RESEND_SECONDS)
+            .FirstOrDefaultAsync(ct);
+
+        if (latest is not null &&
+            (DateTime.UtcNow - latest.CreatedAt).TotalSeconds < RESEND_SECONDS)
             return null;
 
         var code = Generate();
 
-        // Each new code invalidates the previous unconsumed ones.
+        // Each new code invalidates the previous unconsumed ones, including codes
+        // issued for another purpose.
         await _db.EmailOtps
             .Where(o => o.UserId == user.Id && !o.Consumed)
-            .ExecuteUpdateAsync(s => s.SetProperty(o => o.Consumed, true));
+            .ExecuteUpdateAsync(s => s.SetProperty(o => o.Consumed, true), ct);
 
         var otp = new EmailOtp
         {
             UserId = user.Id,
-            CodeHash = Hash(code),
+            CodeHash = Hash(purpose, code),
             ExpiresAt = DateTime.UtcNow.AddMinutes(TTL_MINUTES),
         };
         _db.EmailOtps.Add(otp);
-        await _db.SaveChangesAsync();
+        await _db.SaveChangesAsync(ct);
 
         try
         {
@@ -78,35 +120,68 @@ public sealed class EmailOtpService
             // and let the caller answer with an actionable error.
             _log.LogError(ex, "Verification email to {Email} failed", user.Email);
             _db.EmailOtps.Remove(otp);
-            await _db.SaveChangesAsync();
+            await _db.SaveChangesAsync(ct);
             return new OtpIssueResult(code, false);
         }
     }
 
-    /// <summary>Validates the user's latest code. Returns null on success, otherwise
-    /// a user-friendly error message.</summary>
-    public async Task<string?> ValidateAsync(AppUser user, string code)
+    /// <summary>Validates the user's latest code for one purpose. Wrong attempts
+    /// are incremented with an atomic conditional UPDATE, and the successful
+    /// consume is also conditional, so concurrent guesses cannot bypass the
+    /// five-attempt ceiling or reuse a consumed code.</summary>
+    public async Task<string?> ValidateAsync(
+        AppUser user,
+        string purpose,
+        string code,
+        CancellationToken ct = default)
     {
-        var otp = await _db.EmailOtps
+        ArgumentException.ThrowIfNullOrWhiteSpace(purpose);
+
+        var now = DateTime.UtcNow;
+        var otp = await _db.EmailOtps.AsNoTracking()
             .Where(o => o.UserId == user.Id && !o.Consumed)
             .OrderByDescending(o => o.CreatedAt)
-            .FirstOrDefaultAsync();
+            .FirstOrDefaultAsync(ct);
 
-        if (otp is null || otp.ExpiresAt < DateTime.UtcNow)
+        if (otp is null || otp.ExpiresAt < now)
             return "This code has expired — request a new one.";
         if (otp.Attempts >= MAX_ATTEMPTS)
             return "Too many wrong attempts — request a new code.";
 
-        if (!string.Equals(otp.CodeHash, Hash(code.Trim())))
+        var supplied = code.Trim();
+        var expected = Hash(purpose, supplied);
+        if (!FixedTimeEquals(otp.CodeHash, expected))
         {
-            otp.Attempts++;
-            await _db.SaveChangesAsync();
+            // The WHERE clause is the race guard: at most five wrong guesses can
+            // increment this row, even if they arrive at exactly the same time.
+            await _db.EmailOtps
+                .Where(o => o.Id == otp.Id &&
+                            !o.Consumed &&
+                            o.Attempts < MAX_ATTEMPTS)
+                .ExecuteUpdateAsync(
+                    s => s.SetProperty(o => o.Attempts, o => o.Attempts + 1), ct);
+
             return "That code isn't right. Check the latest email and try again.";
         }
 
-        otp.Consumed = true;
-        await _db.SaveChangesAsync();
-        return null;
+        var consumed = await _db.EmailOtps
+            .Where(o => o.Id == otp.Id &&
+                        !o.Consumed &&
+                        o.Attempts < MAX_ATTEMPTS &&
+                        o.ExpiresAt > now &&
+                        o.CodeHash == expected)
+            .ExecuteUpdateAsync(s => s.SetProperty(o => o.Consumed, true), ct);
+
+        return consumed == 1
+            ? null
+            : "That code isn't right or has expired. Request a new one.";
+    }
+
+    private static bool FixedTimeEquals(string left, string right)
+    {
+        var a = Encoding.ASCII.GetBytes(left);
+        var b = Encoding.ASCII.GetBytes(right);
+        return a.Length == b.Length && CryptographicOperations.FixedTimeEquals(a, b);
     }
 
     private static string Body(string name, string code, string purposeLine) => $@"

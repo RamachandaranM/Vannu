@@ -263,6 +263,46 @@ public sealed class RazorpayService
         }
     }
 
+    /// <summary>Lists all refunds for a payment. Used to reconcile a refund that
+    /// was left pending after a gateway timeout or a 4xx response: the list is the
+    /// authoritative record of which refunds actually reached Razorpay.</summary>
+    public async Task<List<RazorpayRefundResult>?> FetchRefundsAsync(
+        string paymentId,
+        CancellationToken ct = default)
+    {
+        if (!IsConfigured || !IsPaymentId(paymentId)) return null;
+
+        try
+        {
+            var client = CreateClient();
+            using var resp = await client.GetAsync(
+                $"payments/{Uri.EscapeDataString(paymentId)}/refunds?count=100", ct);
+            var json = await resp.Content.ReadAsStringAsync(ct);
+
+            if (!resp.IsSuccessStatusCode)
+            {
+                _log.LogWarning("Razorpay refund lookup failed ({Status}) for {PaymentId}: {Body}",
+                    (int)resp.StatusCode, paymentId, Snippet(json));
+                return null;
+            }
+
+            var parsed = ParseRefundList(json);
+            if (parsed is null)
+                _log.LogWarning("Razorpay refund lookup returned an unexpected payload for {PaymentId}.", paymentId);
+            return parsed;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            _log.LogWarning("Razorpay refund lookup timed out for {PaymentId}.", paymentId);
+            return null;
+        }
+        catch (HttpRequestException ex)
+        {
+            _log.LogWarning(ex, "Razorpay refund lookup unreachable for {PaymentId}.", paymentId);
+            return null;
+        }
+    }
+
     /// <summary>checkout.js callback: HMAC-SHA256(order_id + "|" + payment_id, KeySecret).</summary>
     public bool VerifyCheckoutSignature(string orderId, string paymentId, string signature) =>
         IsConfigured &&
@@ -351,20 +391,61 @@ public sealed class RazorpayService
         try
         {
             using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
-            var id = GetString(root, "id");
-            if (string.IsNullOrWhiteSpace(id)) return null;
-
-            return new RazorpayRefundResult(
-                id,
-                GetString(root, "payment_id"),
-                GetLong(root, "amount") ?? 0,
-                GetString(root, "status") ?? "pending");
+            return ParseRefundElement(doc.RootElement);
         }
         catch (JsonException)
         {
             return null;
         }
+    }
+
+    private static List<RazorpayRefundResult>? ParseRefundList(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            var list = new List<RazorpayRefundResult>();
+
+            if (root.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in root.EnumerateArray())
+                {
+                    var refund = ParseRefundElement(item);
+                    if (refund is not null) list.Add(refund);
+                }
+                return list;
+            }
+
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("items", out var items) ||
+                items.ValueKind != JsonValueKind.Array)
+                return null;
+
+            foreach (var item in items.EnumerateArray())
+            {
+                var refund = ParseRefundElement(item);
+                if (refund is not null) list.Add(refund);
+            }
+            return list;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static RazorpayRefundResult? ParseRefundElement(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object) return null;
+        var id = GetString(root, "id");
+        if (string.IsNullOrWhiteSpace(id)) return null;
+
+        return new RazorpayRefundResult(
+            id,
+            GetString(root, "payment_id"),
+            GetLong(root, "amount") ?? 0,
+            GetString(root, "status") ?? "pending");
     }
 
     private static RazorpayPaymentResult? ParsePayment(string json)

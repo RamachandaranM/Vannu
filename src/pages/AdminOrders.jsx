@@ -158,6 +158,16 @@ export default function AdminOrders() {
   /* PATCH the status; optimistically update the row, then refetch so payment
      state (e.g. RefundPending) reflects what the server actually did. */
   const setStatus = async (ref, status) => {
+    if (status === "Cancelled") {
+      if (!window.confirm(`Cancel order ${ref}? Items are restocked and a captured online payment starts a refund automatically.`))
+        return false;
+    } else if (status === "Shipped" || status === "Delivered") {
+      if (!window.confirm(`Mark order ${ref} as ${status}? This is only allowed after payment is confirmed.`))
+        return false;
+    } else if (!window.confirm(`Move order ${ref} back to ${status}?`)) {
+      return false;
+    }
+
     const prev = rows;
     setRows((r) => r.map((o) => (o.id === ref ? { ...o, status } : o)));
     try {
@@ -173,7 +183,11 @@ export default function AdminOrders() {
 
   const refundOrder = async (order) => {
     const remaining = Math.max(0, (order.total ?? 0) - (order.refundedAmount ?? 0));
-    if (!window.confirm(`Refund ${inr(remaining)} for order ${order.id}?`)) return;
+    const reconcile = order.paymentStatus === "RefundPending";
+    const prompt = reconcile
+      ? `Check the pending refund for order ${order.id} with Razorpay and retry it if the previous attempt failed?`
+      : `Refund ${inr(remaining)} for order ${order.id}?`;
+    if (!window.confirm(prompt)) return;
 
     setBusy(`refund-${order.id}`);
     setError(null);
@@ -391,6 +405,16 @@ export default function AdminOrders() {
                                 className="rounded-lg border border-border px-2.5 py-1.5 text-xs font-semibold text-text transition-colors hover:border-brand hover:text-brand disabled:opacity-50"
                               >
                                 {busy === `refund-${o.id}` ? "Refunding…" : "Refund"}
+                              </button>
+                            )}
+                            {o.paymentStatus === "RefundPending" && (
+                              <button
+                                type="button"
+                                disabled={busy === `refund-${o.id}`}
+                                onClick={() => refundOrder(o)}
+                                className="rounded-lg border border-border px-2.5 py-1.5 text-xs font-semibold text-text transition-colors hover:border-brand hover:text-brand disabled:opacity-50"
+                              >
+                                {busy === `refund-${o.id}` ? "Checking…" : "Check / retry refund"}
                               </button>
                             )}
                             {["Paid", "PartiallyRefunded"].includes(o.paymentStatus) && (

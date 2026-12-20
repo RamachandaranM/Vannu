@@ -1,7 +1,11 @@
+using System.Security.Claims;
 using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
@@ -17,12 +21,65 @@ StartupValidation.Validate(builder);
 Directory.CreateDirectory(Path.Combine(builder.Environment.ContentRootPath, "wwwroot", "uploads"));
 
 // ---------- Database (SQL Server via EF Core) ----------
+// Shared hosting often supplies "...;Encrypt=False". In production we upgrade
+// optional encryption to mandatory, preserving TrustServerCertificate if the host
+// uses its own certificate. Strict/mandatory settings are never downgraded.
+var connectionString = builder.Configuration.GetConnectionString("Default");
+if (!string.IsNullOrWhiteSpace(connectionString) && !builder.Environment.IsDevelopment())
+{
+    try
+    {
+        var csb = new SqlConnectionStringBuilder(connectionString);
+        if (csb.Encrypt == SqlConnectionEncryptOption.Optional)
+        {
+            // Encrypt the SQL connection while trusting the shared host's server
+            // certificate (the usual shared-hosting setup). Strict/mandatory
+            // connection strings supplied by operations are never modified.
+            csb.Encrypt = SqlConnectionEncryptOption.Mandatory;
+            csb.TrustServerCertificate = true;
+            connectionString = csb.ConnectionString;
+        }
+    }
+    catch (ArgumentException)
+    {
+        throw new InvalidOperationException(
+            "ConnectionStrings:Default is not a valid SQL Server connection string.");
+    }
+}
+
 builder.Services.AddDbContext<AppDbContext>(o =>
-    o.UseSqlServer(builder.Configuration.GetConnectionString("Default")));
+    o.UseSqlServer(connectionString));
+
+// Multipart uploads: the 50 MB review-video endpoint needs room for multipart
+// overhead in addition to its per-endpoint body limit; ordinary JSON requests
+// stay governed by the endpoint/server limits.
+builder.Services.Configure<FormOptions>(o =>
+{
+    o.MultipartBodyLengthLimit = 60L * 1024 * 1024;
+});
 
 // ---------- MVC + cycle-safe JSON (nav properties → null instead of throws) ----------
-builder.Services.AddControllers().AddJsonOptions(o =>
-    o.JsonSerializerOptions.ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.IgnoreCycles);
+// Suppress ASP.NET's default ProblemDetails 400 body so validation failures keep
+// the simple { message } shape the SPA already handles.
+builder.Services.AddControllers()
+    .AddJsonOptions(o =>
+        o.JsonSerializerOptions.ReferenceHandler = System.Text.Json.Serialization.ReferenceHandler.IgnoreCycles)
+    .ConfigureApiBehaviorOptions(o =>
+    {
+        o.InvalidModelStateResponseFactory = context =>
+        {
+            var first = context.ModelState.Values
+                .SelectMany(v => v.Errors)
+                .Select(e => e.ErrorMessage)
+                .FirstOrDefault(m => !string.IsNullOrWhiteSpace(m));
+            return new BadRequestObjectResult(new
+            {
+                message = string.IsNullOrWhiteSpace(first)
+                    ? "Invalid request. Please check the details and try again."
+                    : $"Invalid request: {first}"
+            });
+        };
+    });
 
 // ---------- Payload encryption (AES-256-GCM envelope) ----------
 builder.Services.AddSingleton<IPayloadCryptoService, AesGcmPayloadCryptoService>();
@@ -47,10 +104,54 @@ builder.Services
             NameClaimType = "name",
             ClockSkew = TimeSpan.FromMinutes(1)
         };
+
+        o.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                var principal = context.Principal;
+                if (!int.TryParse(
+                        principal?.FindFirstValue(ClaimTypes.NameIdentifier),
+                        out var userId))
+                {
+                    context.Fail("Invalid session.");
+                    return;
+                }
+
+                var db = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
+                var revocation = context.HttpContext.RequestServices.GetRequiredService<TokenRevocationService>();
+                var user = await db.Users.AsNoTracking()
+                    .Where(u => u.Id == userId)
+                    .Select(u => new { u.Role, u.PasswordHash, u.IsEmailVerified })
+                    .SingleOrDefaultAsync(context.HttpContext.RequestAborted);
+
+                var jti = principal?.FindFirstValue("jti");
+                if (user is null || !user.IsEmailVerified ||
+                    string.IsNullOrWhiteSpace(jti) ||
+                    revocation.IsRevoked(jti) ||
+                    !TokenService.PasswordStampMatches(
+                        user.PasswordHash,
+                        principal?.FindFirstValue("pwd_stamp")))
+                {
+                    context.Fail("Session is no longer valid.");
+                    return;
+                }
+
+                // Trust only the current database role, never a stale JWT claim:
+                // demoting an admin takes effect on their very next request.
+                if (principal!.Identity is ClaimsIdentity identity)
+                {
+                    foreach (var stale in identity.FindAll(ClaimTypes.Role).ToList())
+                        identity.RemoveClaim(stale);
+                    identity.AddClaim(new Claim(ClaimTypes.Role, user.Role));
+                }
+            }
+        };
     });
 
 builder.Services.AddAuthorization();
 builder.Services.AddScoped<TokenService>();
+builder.Services.AddSingleton<TokenRevocationService>();
 
 // ---------- Email (SMTP) + verification codes + order confirmations ----------
 // Real SMTP when Smtp:Host + User + Pass are configured; otherwise development
@@ -71,13 +172,17 @@ builder.Services.AddHttpClient("razorpay", c =>
     if (!apiBase.EndsWith('/')) apiBase += "/";
 
     c.BaseAddress = new Uri(apiBase);
-    c.Timeout = TimeSpan.FromSeconds(
-        builder.Configuration.GetValue("Razorpay:TimeoutSeconds", 20));
+    c.Timeout = TimeSpan.FromSeconds(Math.Clamp(
+        builder.Configuration.GetValue("Razorpay:TimeoutSeconds", 20), 5, 60));
 });
 builder.Services.AddScoped<RazorpayService>();
 
 // Cancels unpaid online orders after a timeout and restores their stock.
 builder.Services.AddHostedService<PaymentExpiryService>();
+
+// Reconciles RefundPending payments against Razorpay's refund list and retries
+// automatic refunds for cancelled orders after a confirmed failure.
+builder.Services.AddHostedService<PendingRefundReconciler>();
 
 // ---------- Rate limiting (per client IP) ----------
 // Auth endpoints are the most abused (credential stuffing, OTP spam), followed
@@ -139,9 +244,10 @@ builder.Services.AddRateLimiter(options =>
 // ---------- Kestrel: never advertise the server product ----------
 builder.WebHost.ConfigureKestrel(o => o.AddServerHeader = false);
 
-// ---------- CORS (SPA dev server + explicit production origins) ----------
-// Development accepts loopback + private LAN origins so phones and other PCs
-// can browse the Vite dev server. Production accepts only configured HTTPS origins.
+// ---------- CORS (SPA dev server + configured deployed origins) ----------
+// Configured origins (Cors:AllowedOrigins) are always accepted. Development
+// also accepts loopback + private LAN origins so phones and other PCs can
+// browse the Vite dev server. Production accepts only configured HTTPS origins.
 static bool AllowedDevOrigin(string origin)
 {
     if (!Uri.TryCreate(origin, UriKind.Absolute, out var u))
@@ -159,20 +265,22 @@ static bool AllowedDevOrigin(string origin)
     return false;
 }
 
+var configuredOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
 if (builder.Environment.IsDevelopment())
 {
     builder.Services.AddCors(o => o.AddPolicy("spa", p => p
-        .SetIsOriginAllowed(AllowedDevOrigin)
-        .AllowAnyHeader()
-        .AllowAnyMethod()));
+        .SetIsOriginAllowed(origin =>
+            AllowedDevOrigin(origin) ||
+            configuredOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase))
+        .WithMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+        .WithHeaders("Authorization", "Content-Type", "Accept")));
 }
 else
 {
-    var origins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
     builder.Services.AddCors(o => o.AddPolicy("spa", p => p
-        .WithOrigins(origins)
-        .AllowAnyHeader()
-        .AllowAnyMethod()));
+        .WithOrigins(configuredOrigins)
+        .WithMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+        .WithHeaders("Authorization", "Content-Type", "Accept")));
 }
 
 // ---------- Swagger (development / explicitly enabled only) ----------
@@ -284,10 +392,22 @@ app.Use(async (context, next) =>
     context.Response.Headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
     context.Response.Headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
     context.Response.Headers["Cross-Origin-Opener-Policy"] = "same-origin";
+    context.Response.Headers["X-Permitted-Cross-Domain-Policies"] = "none";
+    context.Response.Headers["X-DNS-Prefetch-Control"] = "off";
 
     // Swagger UI needs inline assets; API responses don't need a document CSP.
     if (!context.Request.Path.StartsWithSegments("/swagger"))
         context.Response.Headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'";
+
+    // API responses (auth tokens, orders, payments, reports) must not be cached
+    // by shared proxies or browsers. Public product/store reads are still fresh
+    // on every call; admin-uploaded static assets keep normal caching.
+    if (context.Request.Path.StartsWithSegments("/api"))
+    {
+        context.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+        context.Response.Headers.Pragma = "no-cache";
+        context.Response.Headers.Expires = "0";
+    }
 
     await next();
 });
@@ -302,8 +422,8 @@ if (app.Configuration.GetValue("Swagger:Enabled", false))
 app.UseStaticFiles();
 
 app.UseRouting();
-app.UseRateLimiter();
 app.UseCors("spa");
+app.UseRateLimiter();
 app.UseMiddleware<PayloadCryptoMiddleware>();   // decrypt request envelopes / encrypt responses
 app.UseAuthentication();
 app.UseAuthorization();
@@ -319,3 +439,6 @@ app.MapGet("/api/health/ready", async (AppDbContext db, CancellationToken ct) =>
 });
 
 app.Run();
+
+/// <summary>Exposed so the integration test project can host the real pipeline.</summary>
+public partial class Program { }

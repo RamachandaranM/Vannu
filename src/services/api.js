@@ -106,6 +106,7 @@ export async function api(path, { method = "GET", body, encrypted = false, auth 
 /* Convenience shorthands matching the API surface. */
 export const AuthApi = {
   login: (email, password) => api("/api/auth/login", { method: "POST", body: { email, password }, encrypted: true, auth: false }),
+  logout: () => api("/api/auth/logout", { method: "POST" }),
   register: (name, email, password) => api("/api/auth/register", { method: "POST", body: { name, email, password }, encrypted: true, auth: false }),
   verifyOtp: (email, code) => api("/api/auth/verify-otp", { method: "POST", body: { email, code }, encrypted: true, auth: false }),
   resendOtp: (email) => api("/api/auth/resend-otp", { method: "POST", body: { email }, encrypted: true, auth: false }),

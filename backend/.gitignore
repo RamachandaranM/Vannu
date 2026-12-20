@@ -1,0 +1,15 @@
+# .NET build output
+**/bin/
+**/obj/
+**/.vs/
+
+# Logs and local run output
+*.log
+run.*.txt
+
+# Runtime-uploaded media (the API recreates this folder at startup)
+Vannu.Api/wwwroot/uploads/
+
+# OS / editor files
+.DS_Store
+Thumbs.db

@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Vannu.Api.Data;
 using Vannu.Api.Dtos;
@@ -28,13 +29,17 @@ public class ProductsController : ControllerBase
     private int? CurrentUserId =>
         int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
 
-    /* Bought = a non-cancelled order containing this product. */
+    /* Bought = a non-cancelled order whose online payment was actually captured.
+       A merely placed (unpaid) order must not unlock reviews or uploads. */
     private Task<bool> HasPurchasedAsync(int userId, int productId) =>
         _db.OrderItems.AnyAsync(i =>
             i.ProductId == productId &&
             i.Order != null &&
             i.Order.UserId == userId &&
-            i.Order.Status != "Cancelled");
+            i.Order.Status != "Cancelled" &&
+            i.Order.Payment != null &&
+            (i.Order.Payment.Status == "Paid" ||
+             i.Order.Payment.Status == "PartiallyRefunded"));
 
     // GET /api/products?filter=All|Fruit|Vegetable|Blends
     [HttpGet]
@@ -165,6 +170,15 @@ public class ProductsController : ControllerBase
              !VideoExtensions.Contains(Path.GetExtension(videoUrl).ToLowerInvariant())))
             return BadRequest(new { message = "Invalid video reference." });
 
+        if (videoUrl is not null)
+        {
+            var fileName = Path.GetFileName(videoUrl);
+            if (!fileName.StartsWith($"{uid.Value}-", StringComparison.Ordinal) ||
+                fileName.Contains("..", StringComparison.Ordinal) ||
+                !System.IO.File.Exists(Path.Combine(VideoDirectory(), fileName)))
+                return BadRequest(new { message = "Invalid video reference." });
+        }
+
         if (!await HasPurchasedAsync(uid.Value, product.Id))
             return StatusCode(403, new { message = "You can review this product after buying it." });
 
@@ -197,6 +211,7 @@ public class ProductsController : ControllerBase
     // POST /api/products/{slug}/reviews/video — multipart clip, verified buyers only.
     [HttpPost("{slug}/reviews/video")]
     [Authorize]
+    [EnableRateLimiting("orders")]
     [RequestSizeLimit(MaxVideoBytes + 1_048_576)] // 50 MB clip + multipart overhead
     public async Task<IActionResult> UploadReviewVideo(string slug, IFormFile video)
     {
@@ -221,15 +236,45 @@ public class ProductsController : ControllerBase
         if (video.Length > MaxVideoBytes)
             return BadRequest(new { message = "Video must be smaller than 50 MB." });
 
-        var dir = Path.Combine(
-            _env.WebRootPath ?? Path.Combine(_env.ContentRootPath, "wwwroot"),
-            "uploads", "videos");
+        if (!await HasValidVideoSignatureAsync(video, ext))
+            return BadRequest(new { message = "The uploaded file is not a valid MP4, WebM or MOV video." });
+
+        var dir = VideoDirectory();
         Directory.CreateDirectory(dir);
 
-        var name = $"{Guid.NewGuid():N}{ext}";
+        // Prefixing with the user id lets CreateReview prove the file was uploaded
+        // by this account instead of accepting an arbitrary public URL.
+        var name = $"{uid.Value}-{Guid.NewGuid():N}{ext}";
         await using var stream = System.IO.File.Create(Path.Combine(dir, name));
         await video.CopyToAsync(stream);
 
         return Ok(new { url = $"/uploads/videos/{name}" });
+    }
+
+    private string VideoDirectory() => Path.Combine(
+        _env.WebRootPath ?? Path.Combine(_env.ContentRootPath, "wwwroot"),
+        "uploads", "videos");
+
+    private static async Task<bool> HasValidVideoSignatureAsync(IFormFile video, string ext)
+    {
+        var header = new byte[12];
+        await using var probe = video.OpenReadStream();
+        var read = await probe.ReadAsync(header.AsMemory(0, header.Length));
+        if (read < 4) return false;
+
+        // MP4 and MOV are ISO base media files: the "ftyp" box starts at byte 4.
+        if (ext is ".mp4" or ".mov")
+            return read >= 8 &&
+                   header[4] == (byte)'f' &&
+                   header[5] == (byte)'t' &&
+                   header[6] == (byte)'y' &&
+                   header[7] == (byte)'p';
+
+        // WebM/Matroska files start with the EBML magic bytes.
+        return ext == ".webm" &&
+               header[0] == 0x1A &&
+               header[1] == 0x45 &&
+               header[2] == 0xDF &&
+               header[3] == 0xA3;
     }
 }

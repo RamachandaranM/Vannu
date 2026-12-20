@@ -79,7 +79,8 @@ Created on first API start from the `"Seed"` section. Development uses
 | ------------------------------------ | ---------------------------------- | ---------------------------------------------------------- |
 | `ConnectionStrings:Default`          | env `ConnectionStrings__Default`   | Production SQL Server database (required)                   |
 | `Jwt:Key`                            | env `Jwt__Key`                     | Required — 32+ byte random secret; dev placeholders are rejected |
-| `Crypto:AesKey`                      | env `Crypto__AesKey`               | Required — 32-byte base64 key for the payload envelope      |
+| `Crypto:AesKey`                      | env `Crypto__AesKey`               | Required — 32-byte base64 envelope key; the published development key is rejected in production |
+| `VITE_API_CRYPTO_KEY`                | SPA build env (Vercel)             | Required for production SPA builds; must be the same 32-byte base64 key as `Crypto__AesKey` |
 | `Cors:AllowedOrigins`                | env `Cors__AllowedOrigins__0` …    | Required — explicit HTTPS SPA origin(s); wildcard CORS is not used |
 | `Razorpay:KeyId` / `KeySecret` / `WebhookSecret` | env (`Razorpay__KeyId`, …) | Required — payment is online-only, so checkout returns 503 without real keys. Webhook secret enables server-side capture/refund sync |
 | `Google:ClientId` (API) + `GOOGLE_CLIENT_ID` (`src/utils/googleAuth.js`) | both sides | Google sign-in (the button is hidden until this is set) |
@@ -90,8 +91,11 @@ Created on first API start from the `"Seed"` section. Development uses
 | `VITE_SITE_URL`                      | SPA env (`.env.production`)        | Canonical site origin used by per-page SEO tags (defaults to `https://vannu.in`) |
 
 Startup validation fails fast when a required production secret is missing or
-still contains a development placeholder, when CORS is empty/non-HTTPS, or when
-Swagger/demo seeding are enabled outside Development.
+still contains a development placeholder (including the published AES key),
+when CORS is empty/non-HTTPS, when SMTP or Razorpay keys/webhook secret are
+missing, or when Swagger/demo seeding are enabled outside Development. See
+[`SECURITY-DEPLOYMENT.md`](SECURITY-DEPLOYMENT.md) for the deployment order,
+verification probes and Live Razorpay acceptance runbook.
 
 ### Seller identity (Admin → Store Profile)
 
@@ -125,12 +129,15 @@ taking live orders.
 ## Feature notes
 
 - **Email-verified registration (OTP)** — registering creates the account in a
-  `pendingVerification` state and emails a 6-digit code (10-min expiry, 5 wrong
-  attempts, resends throttled to one per minute; only the SHA-256 hash is
-  stored). The code is confirmed on `/verify-otp`, which returns the session and
-  signs the user in. Logging into an unverified account returns `403
-  needsVerification` and redirects to the same screen. Google sign-in marks
-  accounts verified automatically.
+  `pendingVerification` state and emails a purpose-bound 6-digit code (10-min
+  expiry, 5 wrong attempts, resends throttled to one per minute; only an
+  HMAC-SHA256 digest keyed by `Jwt:Key` is stored). The code is confirmed on
+  `/verify-otp`, which returns the session and signs the user in. Logging into an
+  unverified account returns `403 needsVerification` and redirects to the same
+  screen. OTP failures share one generic response so registered emails are not
+  disclosed. Passwords must be 8–128 characters. Google sign-in is disabled
+  until a real Client ID is configured on both sides, and verified-email checks
+  are enforced before any Google account link/create.
 - **Profile & address book** — customers edit their name/phone on `/profile`
   and keep multiple delivery addresses (Home / Office / Other) with exactly one
   default. Checkout lists saved addresses as one-click cards and can save a
@@ -154,11 +161,14 @@ taking live orders.
   (`Order.StockRestored` guard).
 - **Cancellation & refunds** — customers can cancel `Processing` orders from
   **My Orders**; admins can cancel or refund from the admin orders page.
-  Restock and refund are idempotent and may race with the payment webhook or
-  the expiry sweep. A gateway timeout leaves the payment in `RefundPending`
-  for the refund webhook to finalise; if no webhook arrives, confirm the
-  refund in the Razorpay dashboard before retrying manually. Captured payments
-  for already-cancelled orders are refunded automatically.
+  Restock and refund are idempotent and serialise through per-order database
+  locks, so they may race with the payment webhook or expiry sweep safely. Only
+  Razorpay `processed` refunds count toward `RefundedAmount`; an unconfirmed
+  request stays `RefundPending`. If the gateway rejects a refund immediately, the
+  payment returns to `Paid` / `PartiallyRefunded` so it can be retried. A
+  background reconciler checks Razorpay's refund list and retries cancelled-order
+  refunds, and the admin **Check / retry refund** action does the same on demand.
+  Captured payments for already-cancelled orders are refunded automatically.
 - **Order emails** — a confirmation email is sent once when payment is
   captured (`Order.ConfirmationEmailSentAt` guard). Admins can resend it from
   the order drawer.
@@ -169,18 +179,24 @@ taking live orders.
   marked Paid. A signed webhook (`/api/payments/razorpay/webhook`) keeps
   captured/failed/refunded states in sync even if the browser closes. Unpaid
   online orders are cancelled and restocked after
-  `Razorpay:OrderExpiryMinutes` (default 30). See `backend/README.md` for
-  dashboard and environment-variable setup.
+  `Razorpay:OrderExpiryMinutes` (default 30) when payment is `Pending` or
+  `Failed`. See `backend/README.md` for dashboard, reconciliation and
+  environment-variable setup.
 - **Admin product images** — the admin product form has a *Choose from local
   files* picker; the file uploads to `POST /api/admin/products/image`
   (jpg/png/webp, ≤ 5 MB), is stored under `backend/Vannu.Api/wwwroot/uploads`
   and served statically at `/uploads/...`. Images can also reference SPA-bundled
   assets (`/assets/...`) or absolute URLs — `resolveImg()` (`src/services/api.js`)
   handles all three.
+- **Sessions** — `POST /api/auth/logout` revokes the current JWT in-process, and
+  every request re-checks the user's current database role, email-verified flag
+  and password stamp. Tokens expire after one day by default; password resets
+  invalidate outstanding tokens.
 - **Encrypted envelope** — login/register/orders-updates travel as
-  `application/vnd.vannu.envelope+json` (AES-256-GCM, 5-minute anti-replay
-  window) compatible between the SPA's WebCrypto helper and the API.
-  Plain JSON still works for Swagger.
+  `application/vnd.vannu.envelope+json` (AES-256-GCM, 5-minute timestamp window,
+  per-request single-use nonce) compatible between the SPA's WebCrypto helper and
+  the API. Production builds require `VITE_API_CRYPTO_KEY`; the old published
+  development key is rejected. Plain JSON still works for Swagger.
 - **Admin store profile** — `/admin/store-profile` manages the registered
   business identity (store/legal name, address, GSTIN, FSSAI, seller state, GST
   rate, HSN/SAC, contact emails/phone and store URL). Values persist in the
@@ -193,10 +209,11 @@ taking live orders.
   to CSV.
 - **Roles** — JWT role `Admin` gates `/admin` pages (client route guard +
   `[Authorize(Roles = "Admin")]` server-side).
-- **Hardening** — auth and payment endpoints are rate-limited, security
-  headers are applied globally, the Kestrel `Server` header is hidden,
-  Swagger is Development-only, and production CORS accepts only explicit
-  HTTPS origins.
+- **Hardening** — auth/payment/order endpoints are rate-limited, API security
+  headers include a document CSP and `no-store` caching for `/api`, the Kestrel
+  `Server` header is hidden, Swagger is Development-only, and production CORS
+  accepts only explicit HTTPS origins. `vercel.json` adds the SPA CSP, HSTS and
+  security headers; `vite` dev/preview bind to loopback only.
 
 ## SEO
 
@@ -214,7 +231,12 @@ npm run sitemap     # reads /api/products, writes public/sitemap.xml
 ## Production checklist
 
 - [ ] Set `ConnectionStrings__Default`, `Jwt__Key`, `Crypto__AesKey` and
-      `Cors__AllowedOrigins__0` (exact HTTPS SPA origin).
+      `Cors__AllowedOrigins__0` (exact HTTPS SPA origin). Deploy SQL with
+      encryption enforced (`Encrypt=True`); production code upgrades optional
+      `Encrypt=False` SQL connections to mandatory encryption.
+- [ ] Set `VITE_API_URL`, `VITE_SITE_URL` and `VITE_API_CRYPTO_KEY` in Vercel
+      (the latter matches `Crypto__AesKey`), and verify the SPA CSP/security
+      headers from `vercel.json` after deployment.
 - [ ] Keep `Swagger__Enabled=false`, `Seed__DemoCustomers=false` and
       `Database__AutoMigrate=false` (apply migrations with
       `dotnet ef database update`); startup validation enforces the first two.
@@ -234,7 +256,12 @@ npm run sitemap     # reads /api/products, writes public/sitemap.xml
       first run. Have the invoice/policies reviewed for GST and food-labelling
       compliance.
 - [ ] Replace the `Seed` admin bootstrap credentials once the admin exists.
-- [ ] Point `VITE_API_URL` and `VITE_SITE_URL` at production, run
-      `npm run sitemap`, then `npm run build`.
+- [ ] Run `dotnet test backend/Vannu.Api.Tests` and `npm run lint` / `npm run build`
+      with the production SPA key before deploying. Deploy the SPA first, then the
+      API (new envelopes carry a nonce that the new API requires).
+- [ ] Rotate/discard any Razorpay Test key secret that was ever exposed, complete
+      the small Live payment + refund acceptance, and clean test orders/customers
+      and stock before announcing launch. Free/Hobby hosting remains development/
+      demo only.
 - [ ] Serve the SPA and API over HTTPS only, with backups and log retention
       configured for the production database.

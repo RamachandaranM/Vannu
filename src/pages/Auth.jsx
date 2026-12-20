@@ -183,8 +183,8 @@ export default function Auth({ mode = "login" }) {
                 value={form.password}
                 onChange={set("password")}
                 required
-                minLength={6}
-                placeholder="••••••"
+                minLength={8}
+                placeholder="••••••••"
                 autoComplete={isRegister ? "new-password" : "current-password"}
               />
               <HugeiconsIcon icon={LockIcon} size={18} strokeWidth={1.8} className="field__glyph" aria-hidden="true" />
@@ -200,7 +200,7 @@ export default function Auth({ mode = "login" }) {
             </div>
             <div className="mt-1 flex items-center justify-between gap-2">
               {isRegister ? (
-                <span className="field__hint">At least 6 characters.</span>
+                <span className="field__hint">At least 8 characters.</span>
               ) : (
                 <span />
               )}

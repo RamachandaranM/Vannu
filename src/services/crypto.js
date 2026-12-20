@@ -10,7 +10,16 @@
    Configure the key once the app is real:
      .env → VITE_API_CRYPTO_KEY (same base64 32B key as API "Crypto:AesKey") */
 
-const KEY_B64 = import.meta.env?.VITE_API_CRYPTO_KEY || "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+/* Production builds must supply VITE_API_CRYPTO_KEY (the matching API secret
+   is Crypto__AesKey). The old published development key is only a local-dev
+   fallback so a misconfigured production build cannot silently ship it. */
+const KEY_B64 =
+  import.meta.env?.VITE_API_CRYPTO_KEY ||
+  (import.meta.env?.DEV ? "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=" : "");
+
+if (!KEY_B64) {
+  throw new Error("Missing VITE_API_CRYPTO_KEY for this build.");
+}
 
 const toBuf = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 const fromBuf = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
@@ -25,7 +34,12 @@ const getKey = () => {
 export async function encryptPayload(body) {
   const key = await getKey();
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const plain = new TextEncoder().encode(JSON.stringify({ ts: Date.now(), body }));
+  /* Single-use replay id: the API remembers it for the 5-minute timestamp window
+     and rejects a second request carrying the same envelope. */
+  const nonce =
+    crypto.randomUUID?.() ??
+    Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+  const plain = new TextEncoder().encode(JSON.stringify({ ts: Date.now(), nonce, body }));
   const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plain);
   return { v: 1, iv: fromBuf(iv), data: fromBuf(data) };
 }

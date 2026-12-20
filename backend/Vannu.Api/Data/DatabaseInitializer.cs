@@ -23,6 +23,26 @@ public static class DatabaseInitializer
             return;
         }
 
+        /* A fresh SQL Server has no database yet. CanConnectAsync returns false in
+           that case, and the history/table probes below would fail with error 4060
+           ("Cannot open database") before EF ever gets a chance to create it.
+           MigrateAsync creates the database and applies every migration, so the
+           legacy-baseline logic is only relevant when the database already exists. */
+        if (!await db.Database.CanConnectAsync(ct))
+        {
+            if (!autoMigrate)
+            {
+                throw new InvalidOperationException(
+                    "The database does not exist or cannot be reached. Create it and apply " +
+                    "migrations with `dotnet ef database update` or set Database__AutoMigrate=true.");
+            }
+
+            logger.LogInformation("Database does not exist yet — creating it and applying all migrations.");
+            await db.Database.MigrateAsync(ct);
+            logger.LogInformation("Database created and migrations applied.");
+            return;
+        }
+
         var historyExists = await TableExistsAsync(db, "__EFMigrationsHistory", ct);
         var appTablesExist = await TableExistsAsync(db, "Orders", ct);
 

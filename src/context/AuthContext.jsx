@@ -123,6 +123,10 @@ export function AuthProvider({ children }) {
     removeCart(cartKeyFor(user, guest));
     removeCart(GUEST_CART_KEY);
     window.dispatchEvent(new Event(CART_CLEARED_EVENT));
+    /* Revoke the JWT server-side so a copied token stops working; the request
+       must go out before the local token is removed. Failure to reach the API
+       still signs this browser out (the token expires in 1 day regardless). */
+    AuthApi.logout().catch(() => {});
     setUser(null);
     setGuest(false);
     clearToken();

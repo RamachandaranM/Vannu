@@ -91,7 +91,7 @@ export default function ForgotPassword() {
 
   /* ---------- step 2: confirm the code + set the new password ---------- */
   const reset = async () => {
-    if (busy || code.length !== LEN || pw.length < 6) return;
+    if (busy || code.length !== LEN || pw.length < 8) return;
     setBusy(true);
     setError("");
     try {
@@ -207,8 +207,8 @@ export default function ForgotPassword() {
                   value={pw}
                   onChange={(e) => setPw(e.target.value)}
                   required
-                  minLength={6}
-                  placeholder="••••••"
+                  minLength={8}
+                  placeholder="••••••••"
                   autoComplete="new-password"
                   onKeyDown={(e) => e.key === "Enter" && reset()}
                 />
@@ -224,7 +224,7 @@ export default function ForgotPassword() {
             )}
 
             <Button type="button" variant="dark" className="auth__submit"
-              disabled={busy || code.length !== LEN || pw.length < 6} onClick={reset}>
+              disabled={busy || code.length !== LEN || pw.length < 8} onClick={reset}>
               {busy && <HugeiconsIcon icon={LoaderCircleIcon} size={16} strokeWidth={2} className="animate-spin" />}
               {busy ? "Updating…" : "Reset password"}
             </Button>

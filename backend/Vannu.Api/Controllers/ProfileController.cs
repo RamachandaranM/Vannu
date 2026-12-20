@@ -48,8 +48,8 @@ public class ProfileController : ControllerBase
     public async Task<ActionResult<UserDto>> Update(UpdateProfileRequest req)
     {
         var name = req.Name?.Trim() ?? "";
-        if (name.Length < 2)
-            return BadRequest(new { message = "Name must be at least 2 characters." });
+        if (name.Length is < 2 or > 120)
+            return BadRequest(new { message = "Name must be 2–120 characters." });
 
         // Store digits only (the client validates the 10-digit Indian format).
         var phone = string.IsNullOrWhiteSpace(req.Phone)
@@ -195,10 +195,13 @@ public class ProfileController : ControllerBase
         if (!Labels.Contains(label))
             return ("", "", "Choose a label: Home, Office or Other.");
 
-        if (string.IsNullOrWhiteSpace(req.Line1) || req.Line1.Trim().Length < 5)
-            return ("", "", "Address must be at least 5 characters.");
-        if (string.IsNullOrWhiteSpace(req.City) || string.IsNullOrWhiteSpace(req.State))
-            return ("", "", "City and state are required.");
+        var line1 = (req.Line1 ?? "").Trim();
+        var city = (req.City ?? "").Trim();
+        var state = (req.State ?? "").Trim();
+        if (line1.Length is < 5 or > 250)
+            return ("", "", "Address must be 5–250 characters.");
+        if (city.Length is < 2 or > 100 || state.Length is < 2 or > 100)
+            return ("", "", "City and state are required (2–100 characters each).");
         if (!System.Text.RegularExpressions.Regex.IsMatch(req.Zip?.Trim() ?? "", "^[1-9]\\d{5}$"))
             return ("", "", "Enter a valid 6-digit PIN code.");
 
