@@ -19,7 +19,7 @@ export default function ProductCard({ p, interactive = true }) {
           tabIndex={tabIndex}
           aria-label={`View ${p.name}`}
         >
-          <img src={p.img} alt={p.name} loading="lazy" decoding="async" draggable={false} />
+          <img src={p.img} alt={p.name} loading="lazy" decoding="async" draggable={false} width={1000} height={1000} />
         </Link>
         {p.tag && <span className={`card__tag${p.tag === "Bestseller" || p.tag === "New" ? " green" : ""}`}>{p.tag}</span>}
       </div>

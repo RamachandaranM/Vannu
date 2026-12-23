@@ -37,9 +37,6 @@ const initialsOf = (name) =>
 const fmtDate = (d) =>
   new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 
-/* Guest sessions get a display-only profile stub */
-const guestProfile = { name: "Guest", email: "—", phone: "—", address: null };
-
 /* Address-book labels + their card iconography */
 const LABELS = ["Home", "Office", "Other"];
 const LABEL_ICON = { Home: Home02Icon, Office: Building02Icon, Other: Location02Icon };
@@ -175,7 +172,7 @@ function AddressForm({ initial, onSave, onCancel, saving, error }) {
 }
 
 export default function Profile() {
-  const { user, guest, isAuthed, logout, updateProfile, refresh } = useAuth();
+  const { user, isAuthed, logout, updateProfile, refresh } = useAuth();
   const { notify } = useToast();
   const { count, subtotal } = useStore();
   const navigate = useNavigate();
@@ -211,7 +208,7 @@ export default function Profile() {
     return () => { alive = false; };
   }, [isAuthed, loadAddresses]);
 
-  const profile = user || (guest ? guestProfile : null);
+  const profile = user;
 
   if (!profile) {
     return (
@@ -219,7 +216,7 @@ export default function Profile() {
         <Seo title="My Profile" noindex path="/profile" />
         <div className="gate">
           <h1>You're not signed in</h1>
-          <p>Login or continue as a guest to see your profile, addresses and orders.</p>
+          <p>Login to see your profile, addresses and orders.</p>
           <div className="gate__cta">
             <Link className="btn btn--dark" to="/login">Login</Link>
             <Link className="btn btn--brand" to="/register">Create account</Link>
@@ -342,7 +339,6 @@ export default function Profile() {
         </span>
         <h2>{profile.name}</h2>
         <p className="profile__email">{profile.email}</p>
-        {guest && <span className="badge badge--muted">Guest session</span>}
 
         <div className="profile__actions">
           <Button variant="brand" onClick={() => navigate("/profile/orders")}>
@@ -365,7 +361,7 @@ export default function Profile() {
         <section className="panel">
           <div className="mb-2 flex items-center justify-between gap-3">
             <h3 className="panel__title">Personal Information</h3>
-            {!guest && !editing && (
+            {!editing && (
               <Button variant="outline" onClick={startEdit} className="shrink-0">
                 <HugeiconsIcon icon={Edit02Icon} size={15} strokeWidth={2} aria-hidden="true" />
                 Edit
@@ -373,7 +369,7 @@ export default function Profile() {
             )}
           </div>
 
-          {!guest && editing ? (
+          {editing ? (
             <form className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={saveProfile}>
               <label className="field">
                 <span className="field__label">Full Name</span>
@@ -426,7 +422,7 @@ export default function Profile() {
         <section className="panel">
           <div className="mb-2 flex items-center justify-between gap-3">
             <h3 className="panel__title">Address Book</h3>
-            {!guest && !addrForm && (
+            {!addrForm && (
               <Button variant="outline" onClick={openAdd} className="shrink-0">
                 <HugeiconsIcon icon={Add01Icon} size={15} strokeWidth={2} aria-hidden="true" />
                 Add address
@@ -434,11 +430,7 @@ export default function Profile() {
             )}
           </div>
 
-          {guest ? (
-            <p className="m-0 text-sm text-text-muted">
-              Guest sessions don't store addresses. Create an account to save your delivery addresses.
-            </p>
-          ) : addrs === null ? (
+          {addrs === null ? (
             <div className="space-y-2" aria-hidden="true">
               <div className="h-16 w-full animate-pulse rounded-2xl bg-surface-2" />
               <div className="h-16 w-full animate-pulse rounded-2xl bg-surface-2" />
@@ -565,11 +557,7 @@ export default function Profile() {
             )}
           </div>
 
-          {!isAuthed ? (
-            <p className="m-0 text-sm text-text-muted">
-              Guest orders aren't linked to an account — place your next order after login to build history.
-            </p>
-          ) : orders === null ? (
+          {orders === null ? (
             <div className="space-y-2" aria-hidden="true">
               <div className="h-4 w-full animate-pulse rounded bg-surface-2" />
               <div className="h-4 w-2/3 animate-pulse rounded bg-surface-2" />

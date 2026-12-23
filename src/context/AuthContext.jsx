@@ -28,38 +28,33 @@ const mapUser = (u) => ({
   role: String(u.role || "customer").toLowerCase() === "admin" ? "admin" : "customer",
 });
 
-const stubGuestUser = {
-  id: null,
-  name: "Guest",
-  email: "—",
-  phone: "—",
-  role: "guest",
-};
-
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
     try {
+      /* Guest login was removed — drop any legacy guest flag/stub so returning
+         visitors start signed-out (they can still browse; ordering needs login). */
+      localStorage.removeItem("vannu-guest");
       const raw = localStorage.getItem("vannu-user");
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || parsed.id == null || String(parsed.role || "").toLowerCase() === "guest") {
+        localStorage.removeItem("vannu-user");
+        return null;
+      }
       /* mapUser() also normalizes cached users written by older builds
          (e.g. object-shaped addresses) before they reach the UI. */
-      return raw ? mapUser(JSON.parse(raw)) : null;
+      return mapUser(parsed);
     } catch {
       return null;
     }
   });
-  const [guest, setGuest] = useState(() => localStorage.getItem("vannu-guest") === "1");
 
   useEffect(() => {
     if (user) localStorage.setItem("vannu-user", JSON.stringify(user));
     else localStorage.removeItem("vannu-user");
   }, [user]);
-
-  useEffect(() => {
-    if (guest) localStorage.setItem("vannu-guest", "1");
-    else localStorage.removeItem("vannu-guest");
-  }, [guest]);
 
   /* Revalidate an existing JWT once on load — expiries/logouts stay in sync.
      Only an auth failure clears the cached session; a transient network or
@@ -84,7 +79,6 @@ export function AuthProvider({ children }) {
     storeToken(payload.token);
     const mapped = mapUser(payload.user);
     setUser(mapped);
-    setGuest(false);
     /* Login/register payloads don't carry the default address (UserDto.Address
        is null there) — refresh once so the profile shows it without a reload. */
     AuthApi.me().then((u) => { setUser(mapUser(u)); }).catch(() => {});
@@ -109,18 +103,10 @@ export function AuthProvider({ children }) {
   const loginWithGoogle = useCallback(async (idToken) =>
     adopt(await AuthApi.google(idToken)), [adopt]);
 
-  const loginAsGuest = useCallback(() => {
-    setUser({
-      ...stubGuestUser,
-      address: undefined,
-    });
-    setGuest(true);
-  }, []);
-
   const logout = useCallback(() => {
-    /* Logging out clears this account's basket (and any leftover guest basket)
+    /* Logging out clears this account's basket (and any leftover anonymous basket)
        so the next person on this browser never inherits it. */
-    removeCart(cartKeyFor(user, guest));
+    removeCart(cartKeyFor(user));
     removeCart(GUEST_CART_KEY);
     window.dispatchEvent(new Event(CART_CLEARED_EVENT));
     /* Revoke the JWT server-side so a copied token stops working; the request
@@ -128,9 +114,8 @@ export function AuthProvider({ children }) {
        still signs this browser out (the token expires in 1 day regardless). */
     AuthApi.logout().catch(() => {});
     setUser(null);
-    setGuest(false);
     clearToken();
-  }, [user, guest]);
+  }, [user]);
 
   /* Profile self-service: update name/phone server-side and swap the session
      copy so every screen (header, checkout prefill, …) reflects it at once. */
@@ -148,12 +133,12 @@ export function AuthProvider({ children }) {
 
   const value = useMemo(
     () => ({
-      user, guest,
-      isAuthed: !!user && !guest,
+      user,
+      isAuthed: !!user,
       isAdmin: !!user && user.role === "admin",
-      login, register, applySession, loginWithGoogle, loginAsGuest, logout, updateProfile, refresh,
+      login, register, applySession, loginWithGoogle, logout, updateProfile, refresh,
     }),
-    [user, guest, login, register, applySession, loginWithGoogle, loginAsGuest, logout, updateProfile, refresh]
+    [user, login, register, applySession, loginWithGoogle, logout, updateProfile, refresh]
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

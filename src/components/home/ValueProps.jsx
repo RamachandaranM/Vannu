@@ -12,7 +12,7 @@ export default function ValueProps() {
         {VALUE_PROPS.map((v, idx) => (
           <div className="value" key={v.title}>
             <div className="value__icon">
-              {idx === 0 ? <img src={LEAF} alt="" /> : <span aria-hidden="true">{v.icon}</span>}
+              {idx === 0 ? <img src={LEAF} alt="" loading="lazy" decoding="async" width={48} height={48} /> : <span aria-hidden="true">{v.icon}</span>}
             </div>
             <h3>{v.title}</h3>
             <p>

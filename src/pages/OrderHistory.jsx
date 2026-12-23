@@ -53,7 +53,7 @@ const toCartProduct = (it) => ({
 });
 
 export default function OrderHistory() {
-  const { isAuthed, guest, user } = useAuth();
+  const { isAuthed, user } = useAuth();
   const { add, setCartOpen } = useStore();
   const { notify } = useToast();
 
@@ -89,33 +89,13 @@ export default function OrderHistory() {
   }, [orders, filter]);
 
   /* Gate rendered after all hooks so switching auth states never breaks hooks */
-  if (!user && !guest) {
+  if (!user) {
     return (
       <div className="container page-block">
         <Seo title="Order History" noindex path="/profile/orders" />
         <div className="gate">
           <h1>You're not signed in</h1>
           <p>Login to see your order history, invoices and reorder your favourites.</p>
-          <div className="gate__cta">
-            <Link className="btn btn--dark" to="/login">Login</Link>
-            <Link className="btn btn--brand" to="/register">Create account</Link>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  /* Guests ordered without an account — those orders aren't linked to a login */
-  if (guest && !isAuthed) {
-    return (
-      <div className="container page-block">
-        <Seo title="Order History" noindex path="/profile/orders" />
-        <div className="gate">
-          <h1>Browsing as guest</h1>
-          <p>
-            Orders placed as a guest aren't shown here. Create an account (or login)
-            to keep a full trackable order history.
-          </p>
           <div className="gate__cta">
             <Link className="btn btn--dark" to="/login">Login</Link>
             <Link className="btn btn--brand" to="/register">Create account</Link>

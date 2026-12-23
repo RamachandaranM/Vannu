@@ -36,6 +36,9 @@ export default function Hero() {
                 draggable={false}
                 className={idx === i ? "on" : ""}
                 aria-hidden={idx !== i}
+                loading={idx === 0 ? "eager" : "lazy"}
+                fetchPriority={idx === 0 ? "high" : "auto"}
+                decoding="async"
               />
             ))}
           </div>

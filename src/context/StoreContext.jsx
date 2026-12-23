@@ -21,7 +21,7 @@ export const SHIP_FLAT = 49;
 export const GST_RATE = 0.05;
 
 export function StoreProvider({ children }) {
-  const { user, guest } = useAuth();
+  const { user } = useAuth();
   const { config } = useStoreConfig();
 
   const freeShippingOver = Number(config.freeShippingOver ?? FREE_SHIP_ABOVE);
@@ -30,11 +30,12 @@ export function StoreProvider({ children }) {
   const gstRate = gstPercent / 100;
   const sellerState = config.state || "";
 
-  /* Each account has its own basket; guests share a separate guest basket.
-     The account basket is loaded on login (the guest basket is merged in),
-     and an explicit logout clears the active basket. Session expiry only
-     switches back to the guest basket, leaving the account basket stored. */
-  const scopeKey = cartKeyFor(user, guest);
+  /* Each account has its own basket; signed-out visitors share an anonymous
+     basket. The account basket is loaded on login (the anonymous basket is
+     merged in), and an explicit logout clears the active basket. Session
+     expiry only switches back to the anonymous basket, leaving the account
+     basket stored. */
+  const scopeKey = cartKeyFor(user);
   const [cartState, setCartState] = useState(() => {
     migrateLegacyCart(scopeKey);
     return { key: scopeKey, items: readCart(scopeKey) };
@@ -48,8 +49,9 @@ export function StoreProvider({ children }) {
     else removeCart(cartState.key);
   }, [cartState]);
 
-  /* Switch baskets when the auth scope changes. Logging in carries the guest
-     basket into the account; logging out / session expiry shows the guest one. */
+  /* Switch baskets when the auth scope changes. Logging in carries the
+     anonymous basket into the account; logging out / session expiry shows
+     the anonymous one. */
   useEffect(() => {
     const prevKey = scopeRef.current;
     if (prevKey === scopeKey) return;
@@ -69,7 +71,7 @@ export function StoreProvider({ children }) {
   }, [scopeKey]);
 
   /* An explicit logout (AuthContext) removes the stored key and fires this
-     event so the UI clears immediately, even when the scope stays "guest". */
+     event so the UI clears immediately, even when the scope stays anonymous. */
   useEffect(() => {
     const onCleared = () => setCartState({ key: GUEST_CART_KEY, items: [] });
     window.addEventListener(CART_CLEARED_EVENT, onCleared);

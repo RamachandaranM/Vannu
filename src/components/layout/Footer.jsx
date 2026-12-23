@@ -42,6 +42,10 @@ export default function Footer() {
                 src={logo}
                 alt={`${config.name || "Vannu"} logo`}
                 className="h-9 w-9 rounded-full object-cover ring-1 ring-border"
+                loading="lazy"
+                decoding="async"
+                width={36}
+                height={36}
               />
               <span className="text-xl font-extrabold tracking-tight text-text">{config.name || "Vannu"}</span>
             </Link>

@@ -877,7 +877,17 @@ input[type="password"]::-webkit-textfield-decoration-container {
   display: grid; place-items: center; padding: 46px 20px 70px;
   min-height: 100svh;
 }
-.auth__card { width: 100%; max-width: 440px; padding: 32px; text-align: center; }
+.auth__card { width: 100%; max-width: 440px; padding: 32px; text-align: center; position: relative; }
+.auth__close {
+  position: absolute; top: 14px; right: 14px;
+  display: grid; place-items: center;
+  width: 36px; height: 36px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface-2);
+  color: var(--text); cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.auth__close:hover { border-color: var(--brand); }
+.auth__close:active { transform: scale(0.94); }
 .auth__brand { display: flex; justify-content: center; align-items: center; gap: 10px; margin-bottom: 18px; font-size: 21px; }
 .auth__card h1 { margin: 0 0 6px; font-size: 27px; text-align: center; }
 .auth__card > p.muted { text-align: center; margin: 0 0 22px; font-size: 14.5px; }

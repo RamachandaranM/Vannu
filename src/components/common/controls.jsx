@@ -51,7 +51,7 @@ export function Field({ label, type = "text", placeholder, name, value, onChange
 export function EmptyState({ image, title, sub, action }) {
   return (
     <div className="empty">
-      {image && <img src={image} alt="" />}
+      {image && <img src={image} alt="" loading="lazy" decoding="async" />}
       <h3>{title}</h3>
       {sub && <p>{sub}</p>}
       {action}

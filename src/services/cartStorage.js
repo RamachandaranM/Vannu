@@ -1,4 +1,4 @@
-/* Cart storage is scoped per account, with a separate guest basket.
+/* Cart storage is scoped per account, with a separate anonymous basket.
    The old single "vannu-cart" key is migrated on first load so existing
    baskets are not lost when this scoping is introduced. */
 
@@ -6,10 +6,10 @@ export const GUEST_CART_KEY = "vannu-cart:guest";
 export const LEGACY_CART_KEY = "vannu-cart";
 export const CART_CLEARED_EVENT = "vannu:cart-cleared";
 
-/* A guest session (or logged-out visitor) uses the guest basket; a signed-in
+/* A signed-out visitor uses the anonymous basket; a signed-in
    account gets its own key so another account on the same browser never sees it. */
-export const cartKeyFor = (user, isGuest = false) =>
-  !isGuest && user && user.id != null
+export const cartKeyFor = (user) =>
+  user && user.id != null
     ? `vannu-cart:user:${user.id}`
     : GUEST_CART_KEY;
 
@@ -34,7 +34,7 @@ export function removeCart(key) {
   } catch { /* storage blocked */ }
 }
 
-/* Combines two baskets by product id (guest basket + existing account basket). */
+/* Combines two baskets by product id (anonymous basket + existing account basket). */
 export function mergeCarts(base, incoming) {
   const byId = new Map(base.map((line) => [line.id, { ...line }]));
   for (const line of incoming) {

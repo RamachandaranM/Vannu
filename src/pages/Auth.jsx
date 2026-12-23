@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Alert01Icon, EyeIcon, EyeOffIcon, LoaderCircleIcon, LockIcon, Mail01Icon, UserIcon } from "@hugeicons/core-free-icons";
+import { Alert01Icon, Cancel01Icon, EyeIcon, EyeOffIcon, LoaderCircleIcon, LockIcon, Mail01Icon, UserIcon } from "@hugeicons/core-free-icons";
 import { Button } from "../components/common/controls";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
@@ -11,7 +11,7 @@ import logo from "../assets/logo.jpg";
 
 export default function Auth({ mode = "login" }) {
   const isRegister = mode === "register";
-  const { login, register, loginAsGuest, loginWithGoogle } = useAuth();
+  const { login, register, loginWithGoogle } = useAuth();
   const { notify } = useToast();
   const navigate = useNavigate();
 
@@ -78,10 +78,9 @@ export default function Auth({ mode = "login" }) {
     }
   };
 
-  const guest = () => {
-    loginAsGuest();
-    navigate("/");
-  };
+  /* Close (top-right) returns to wherever the visitor came from so they can
+     keep browsing without an account — login is only needed to order. */
+  const close = () => navigate(wantsPath, { replace: true });
 
   const forgot = () => navigate("/forgot-password");
 
@@ -119,6 +118,15 @@ export default function Auth({ mode = "login" }) {
     <div className="auth">
       <Seo title={isRegister ? "Create Account" : "Login"} noindex path={isRegister ? "/register" : "/login"} />
       <div className="auth__card panel">
+        <button
+          type="button"
+          className="auth__close"
+          onClick={close}
+          aria-label="Close and continue browsing"
+          title="Close and continue browsing"
+        >
+          <HugeiconsIcon icon={Cancel01Icon} size={17} strokeWidth={2} aria-hidden="true" />
+        </button>
         <Link className="auth__brand brand" to="/">
           <img className="brand__logo" src={logo} alt="Vannu" /> Vannu
         </Link>
@@ -226,13 +234,6 @@ export default function Auth({ mode = "login" }) {
             {isRegister ? (busy ? "Sending code…" : "Create account") : (busy ? "Logging in…" : "Login")}
           </Button>
         </form>
-
-        <div className="auth__or"><span>or</span></div>
-
-        <Button variant="brand" className="auth__submit" onClick={guest}>
-          Continue as Guest
-        </Button>
-        <p className="auth__note muted">Guests can browse the full store — login to add items to your basket and order.</p>
 
         <div className="auth__switch">
           {isRegister ? (

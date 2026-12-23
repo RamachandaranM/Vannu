@@ -199,7 +199,7 @@ export default function Checkout() {
 
   const sameState = !!form.state && !!sellerState && form.state === sellerState;
 
-  /* Shopping requires an account — guests can browse, only members can buy. */
+  /* Shopping requires an account — visitors can browse, only members can buy. */
   if (!isAuthed) {
     return (
       <div className="container page-block">
@@ -207,7 +207,7 @@ export default function Checkout() {
         <EmptyState
           image={emptyImg}
           title="Login to check out"
-          sub="You can browse the store as a guest, but placing an order needs an account."
+          sub="You can browse the store without an account, but placing an order needs one."
           action={<Link className="btn btn--brand" to="/login" state={{ from: "/checkout" }}>Login to continue</Link>}
         />
       </div>

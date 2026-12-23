@@ -52,7 +52,7 @@ function CartGlyph() {
 export default function Header() {
   const { theme, toggle } = useTheme();
   const { count, setCartOpen } = useStore();
-  const { isAuthed, guest, user } = useAuth();
+  const { isAuthed, user } = useAuth();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
 
@@ -64,7 +64,7 @@ export default function Header() {
           onClick={() => setOpen(false)}
           className="flex items-center gap-2.5 max-mobile:gap-2 text-[23px] font-extrabold max-mobile:text-[18px]"
         >
-          <img src={logo} alt="Vannu logo" className="h-[34px] w-[34px] max-mobile:h-[30px] max-mobile:w-[30px] rounded-full object-cover" />
+          <img src={logo} alt="Vannu logo" className="h-[34px] w-[34px] max-mobile:h-[30px] max-mobile:w-[30px] rounded-full object-cover" width={34} height={34} decoding="async" />
           Vannu
         </Link>
 
@@ -116,7 +116,7 @@ export default function Header() {
           <button
             onClick={() => navigate(isAuthed ? "/profile" : "/login")}
             aria-label={isAuthed ? "Profile" : "Login"}
-            title={isAuthed ? "My profile" : guest ? "Continue as guest" : "Login / Register"}
+            title={isAuthed ? "My profile" : "Login / Register"}
             className="grid h-10 w-10 max-mobile:h-9 max-mobile:w-9 cursor-pointer place-items-center overflow-hidden rounded-full border border-border bg-surface text-text transition-all hover:border-brand active:scale-95"
           >
             <ProfileGlyph loggedIn={isAuthed} />
@@ -162,7 +162,7 @@ export default function Header() {
             onClick={() => setOpen(false)}
             className={({ isActive }) => `py-3 font-semibold ${isActive ? "text-brand" : ""}`}
           >
-            {isAuthed ? "My Profile" : guest ? "Guest Session" : "Login / Register"}
+            {isAuthed ? "My Profile" : "Login / Register"}
           </NavLink>
           {user?.role === "admin" && (
             <NavLink

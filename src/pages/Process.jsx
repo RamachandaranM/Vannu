@@ -24,7 +24,7 @@ export default function Process() {
             {PROCESS_STEPS.map((s, idx) => (
               <article className="step step--card" key={s.title}>
                 <span className="step__n">{idx + 1}</span>
-                <img src={s.img} alt={s.title} loading="lazy" decoding="async" />
+                <img src={s.img} alt={s.title} loading="lazy" decoding="async" width={960} height={524} />
                 <h4>{s.title}</h4>
                 <p>{s.desc}</p>
               </article>
