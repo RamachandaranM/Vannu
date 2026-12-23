@@ -29,9 +29,11 @@ export default function Hero() {
         <div className="carousel" aria-roledescription="carousel" aria-label="Fresh produce">
           <div className="carousel__viewport">
             {HERO_SLIDES.map((s, idx) => (
-              /* Slides stay eager (low priority after the first): the stacked
-                 opacity-0 images count as "offscreen" to lazy loading, so lazy
-                 slides would only start downloading when they rotate in. */
+              /* Slides stay eager: the stacked opacity-0 images count as
+                 "offscreen" to lazy loading, so lazy slides would only start
+                 downloading when they rotate in. The first slide is high
+                 priority (and preloaded from index.html); the rest use the
+                 default priority so they finish in the background. */
               <picture key={s.alt} className="contents">
                 {s.imgWebp && <source srcSet={s.imgWebp} type="image/webp" />}
                 <img
@@ -41,7 +43,7 @@ export default function Hero() {
                   className={idx === i ? "on" : ""}
                   aria-hidden={idx !== i}
                   loading="eager"
-                  fetchPriority={idx === 0 ? "high" : "low"}
+                  fetchPriority={idx === 0 ? "high" : "auto"}
                   decoding="async"
                 />
               </picture>
