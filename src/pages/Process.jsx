@@ -18,8 +18,10 @@ export default function Process() {
         />
 
         <div className="process__block">
-          <div className="process__emoji" aria-hidden="true">🧺</div>
-          <h2 className="process__title">Our Process</h2>
+          <div className="process__head">
+            <div className="process__emoji" aria-hidden="true">🧺</div>
+            <h2 className="process__title">Our Process</h2>
+          </div>
           <div className="process__grid">
             {PROCESS_STEPS.map((s, idx) => (
               <article className="step step--card" key={s.title}>
