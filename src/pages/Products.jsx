@@ -22,18 +22,33 @@ function SkeletonStage() {
 }
 
 export default function Products() {
-  const [rows, setRows] = useState(null); // null = loading
+  /* Instant repeat visits: render the last catalog from sessionStorage while
+     a fresh fetch refreshes it in the background (stale-while-revalidate).
+     Without this, cards — and their images — wait for the API round-trip. */
+  const [rows, setRows] = useState(() => {
+    try {
+      const cached = JSON.parse(sessionStorage.getItem("vannu-products:list") ?? "null");
+      return Array.isArray(cached) && cached.length ? cached.map(toProduct) : null;
+    } catch {
+      return null;
+    }
+  }); // null = nothing cached yet, show skeleton
   const [error, setError] = useState(null);
   const reducedMotion = usePrefersReducedMotion();
 
   const load = (signal) =>
     ProductsApi.list()
-      .then((data) => { if (signal.aborted) return; setRows(data.map(toProduct)); setError(null); })
+      .then((data) => {
+        if (signal.aborted) return;
+        setRows(data.map(toProduct));
+        setError(null);
+        try { sessionStorage.setItem("vannu-products:list", JSON.stringify(data)); } catch { /* private mode */ }
+      })
       .catch((e) => { if (!signal.aborted) setError(e.message || "Couldn't load products."); });
 
   useEffect(() => {
     const signal = new AbortController().signal;
-    if (!rows) load(signal);
+    load(signal);
     return () => {};
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

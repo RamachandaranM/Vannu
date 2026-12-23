@@ -30,6 +30,14 @@ export const resolveImg = (img) => {
   return img;
 };
 
+/* WebP twin for the static /assets product photos (a .webp generated next to
+   each .jpg in public/assets, ~40% smaller). Uploads/external images have no
+   twin -> null, and callers fall back to the plain <img>. */
+export const webpTwin = (img) =>
+  typeof img === "string" && img.startsWith("/assets/") && /\.jpe?g$/i.test(img)
+    ? img.replace(/\.jpe?g$/i, ".webp")
+    : null;
+
 /* ---------- auth token ---------- */
 const TOKEN_KEY = "vannu-token";
 export const getToken = () => localStorage.getItem(TOKEN_KEY);

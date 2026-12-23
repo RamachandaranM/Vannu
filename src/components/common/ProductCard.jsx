@@ -3,12 +3,17 @@ import { useStore } from "../../context/StoreContext";
 import { useToast } from "../../context/ToastContext";
 import useRequireLogin from "../../hooks/useRequireLogin";
 import { inr } from "../../utils/format";
+import { webpTwin } from "../../services/api";
 import { Button } from "./controls";
 
 export default function ProductCard({ p, interactive = true }) {
   const { add } = useStore();
   const { notify } = useToast();
   const requireLogin = useRequireLogin("Login to add items to your basket.");
+  const webp = webpTwin(p.img);
+  const img = (
+    <img src={p.img} alt={p.name} loading="lazy" decoding="async" draggable={false} width={1000} height={1000} />
+  );
   const tabIndex = interactive ? undefined : -1;
   return (
     <article className="card">
@@ -19,7 +24,14 @@ export default function ProductCard({ p, interactive = true }) {
           tabIndex={tabIndex}
           aria-label={`View ${p.name}`}
         >
-          <img src={p.img} alt={p.name} loading="lazy" decoding="async" draggable={false} width={1000} height={1000} />
+          {webp ? (
+            <picture className="contents">
+              <source srcSet={webp} type="image/webp" />
+              {img}
+            </picture>
+          ) : (
+            img
+          )}
         </Link>
         {p.tag && <span className={`card__tag${p.tag === "Bestseller" || p.tag === "New" ? " green" : ""}`}>{p.tag}</span>}
       </div>

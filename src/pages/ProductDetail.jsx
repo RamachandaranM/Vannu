@@ -9,7 +9,7 @@ import { Button } from "../components/common/controls";
 import ProductCard from "../components/common/ProductCard";
 import VideoReviewModal from "../components/common/VideoReviewModal";
 import { inr } from "../utils/format";
-import { ProductsApi, resolveImg, toProduct } from "../services/api";
+import { ProductsApi, resolveImg, toProduct, webpTwin } from "../services/api";
 import { SITE_URL, absoluteUrl } from "../data/seo";
 import Seo from "../components/common/Seo";
 
@@ -200,16 +200,29 @@ export default function ProductDetail() {
         {/* Left — image gallery */}
         <div>
           <div className="relative aspect-square overflow-hidden rounded-2xl border border-border bg-surface-2">
-            <img
-              src={gallery[active]}
-              alt={name}
-              className="h-full w-full object-cover"
-              draggable={false}
-              fetchPriority="high"
-              decoding="async"
-              width={1000}
-              height={1000}
-            />
+            {(() => {
+              const webp = webpTwin(gallery[active]);
+              const img = (
+                <img
+                  src={gallery[active]}
+                  alt={name}
+                  className="h-full w-full object-cover"
+                  draggable={false}
+                  fetchPriority="high"
+                  decoding="async"
+                  width={1000}
+                  height={1000}
+                />
+              );
+              return webp ? (
+                <picture className="contents">
+                  <source srcSet={webp} type="image/webp" />
+                  {img}
+                </picture>
+              ) : (
+                img
+              );
+            })()}
             {tag && <span className="card__tag green">{tag}</span>}
             {discount > 0 && (
               <span className="absolute right-4 top-4 rounded-full bg-brand-green px-3 py-1 text-xs font-bold text-white">
@@ -233,7 +246,20 @@ export default function ProductDetail() {
                       : "border-border hover:border-brand/50"
                   }`}
                 >
-                  <img src={g} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" draggable={false} />
+                  {(() => {
+                    const webp = webpTwin(g);
+                    const img = (
+                      <img src={g} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" draggable={false} />
+                    );
+                    return webp ? (
+                      <picture className="contents">
+                        <source srcSet={webp} type="image/webp" />
+                        {img}
+                      </picture>
+                    ) : (
+                      img
+                    );
+                  })()}
                 </button>
               ))}
             </div>

@@ -29,17 +29,22 @@ export default function Hero() {
         <div className="carousel" aria-roledescription="carousel" aria-label="Fresh produce">
           <div className="carousel__viewport">
             {HERO_SLIDES.map((s, idx) => (
-              <img
-                key={s.alt}
-                src={s.img}
-                alt={s.alt}
-                draggable={false}
-                className={idx === i ? "on" : ""}
-                aria-hidden={idx !== i}
-                loading={idx === 0 ? "eager" : "lazy"}
-                fetchPriority={idx === 0 ? "high" : "auto"}
-                decoding="async"
-              />
+              /* Slides stay eager (low priority after the first): the stacked
+                 opacity-0 images count as "offscreen" to lazy loading, so lazy
+                 slides would only start downloading when they rotate in. */
+              <picture key={s.alt} className="contents">
+                {s.imgWebp && <source srcSet={s.imgWebp} type="image/webp" />}
+                <img
+                  src={s.img}
+                  alt={s.alt}
+                  draggable={false}
+                  className={idx === i ? "on" : ""}
+                  aria-hidden={idx !== i}
+                  loading="eager"
+                  fetchPriority={idx === 0 ? "high" : "low"}
+                  decoding="async"
+                />
+              </picture>
             ))}
           </div>
           <button className="carousel__arrow left" onClick={() => setI((i - 1 + HERO_SLIDES.length) % HERO_SLIDES.length)} aria-label="Previous">‹</button>
